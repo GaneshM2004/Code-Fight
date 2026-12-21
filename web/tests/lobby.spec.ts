@@ -17,11 +17,15 @@ test("random queue survives refresh, matches a second guest, and releases both s
   expect((await (await page.request.get("/api/lobby")).json()).ticket).toBe(before.ticket);
   await enter(rival, "vector");
   await rival.getByText("Find opponent").click();
-  await expect(page.getByText("Match found")).toBeVisible();
-  await expect(rival.getByText("Match found")).toBeVisible();
-  await expect(page.getByText("vector")).toBeVisible();
+  await expect(page.locator(".identity").getByText("vector")).toBeVisible();
   await expect(page.getByText(/Random room/)).toHaveText((await rival.getByText(/Random room/).innerText()));
+  await expect(page.locator(".clock")).toHaveAttribute("data-phase","LIVE",{timeout:15000});
+  await expect(rival.locator(".clock")).toHaveAttribute("data-phase","LIVE");
+  await expect(page.locator(".statement h1")).toHaveText(await rival.locator(".statement h1").innerText());
   await page.getByText("Leave room").click();
+  await page.getByText("Confirm leave").click();
+  await expect(rival.getByText("You win!")).toBeVisible();
+  await rival.getByText("Back to lobby").click();
   await expect(rival.getByText("Find opponent")).toBeVisible();
   await rival.close();
 });
@@ -38,11 +42,64 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   expect(rival.url()).not.toContain("#invite");
   await expect(page.getByText("Room ready")).toBeVisible();
   await rival.getByText("Join private room").click();
-  await expect(page.getByText("Match found")).toBeVisible();
+  await expect(page.locator(".identity").getByText("hex")).toBeVisible();
   await expect(rival.getByText(/^Private room · /)).toBeVisible();
   await rival.getByText("Leave room").click();
+  await rival.getByText("Confirm leave").click();
+  await expect(rival.getByText("Find opponent")).toBeVisible();
   await rival.goto(link);
   await rival.getByText("Join private room").click();
   await expect(rival.getByText(/expired, used or host offline/)).toBeVisible();
+  await rival.close();
+});
+
+test("live progress, private drafts, reconnection and a simulated win", async ({page,browser}) => {
+  test.setTimeout(50000);
+  const rival = await browser.newPage();
+  // Drop one verdict before the app receives it. The next SYNC must repair the gap.
+  await rival.addInitScript(() => {
+    const Native = WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url:string | URL, protocols?:string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", event => {
+          if (event.data.includes('"status":"WA"') && !sessionStorage.getItem("dropped")) {
+            sessionStorage.setItem("dropped", "1");
+            event.stopImmediatePropagation();
+          }
+        });
+      }
+    };
+  });
+  const frames: string[] = [];
+  rival.on("websocket", ws => ws.on("framereceived", ({payload}) => frames.push(String(payload))));
+  await enter(page, "night_owl");
+  await enter(rival, "fox");
+  await page.getByText("Find opponent").click();
+  const start = Date.now();
+  await rival.getByText("Find opponent").click();
+  for (const p of [page,rival]) {
+    await expect(p.locator(".monaco-editor").first()).toBeVisible({timeout:10000});
+    await expect(p.locator(".clock")).toHaveAttribute("data-phase","READY");
+  }
+  console.log("Both editors ready after %d ms",Date.now()-start);
+  await expect(page.getByText("Simulate",{exact:true})).toBeEnabled({timeout:7000});
+  await page.getByLabel("Language").selectOption("python3");
+  await page.locator(".monaco-editor .view-lines").first().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("private_code_marker");
+  await page.getByRole("button",{name:"Simulate"}).click();
+  await expect(rival.locator(".score.right")).toContainText("Wrong answer",{timeout:8500});
+  expect(await rival.evaluate(() => sessionStorage.getItem("dropped"))).toBe("1");
+  await expect(rival.locator(".score.right")).toContainText("6/10");
+  await page.reload();
+  await expect(page.locator(".view-lines").first()).toContainText("private_code_marker");
+  await expect(page.locator(".score.left")).toContainText("6/10");
+  await page.getByLabel("Simulated verdict").selectOption("AC");
+  await page.getByRole("button",{name:"Simulate"}).click();
+  await expect(rival.getByText("Rival wins")).toBeVisible();
+  await expect(page.getByText("You win!")).toBeVisible();
+  expect(frames.join(" ")).not.toMatch(/private_code_marker|scenario|language|digest|answerKey|generator|source|seed/i);
+  expect(frames.some(raw => raw.includes("RUNNING") && raw.includes('"passed":2'))).toBeTruthy();
   await rival.close();
 });

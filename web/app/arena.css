@@ -1,0 +1,95 @@
+.arena { min-height:100svh; background:radial-gradient(ellipse 44% 40% at 5% 0,#18251e8f,transparent),radial-gradient(ellipse 37% 42% at 93% 0,#351c584d,transparent),#090a11; display:flex; flex-direction:column }
+.arena header { min-height:68px; gap:24px; padding:0 3vw; background:#090a11aa }
+.arena .brand { font-size:29px }
+.room-label,.connection,.leave { font-size:13px; color:#adaec1 }
+.room-label { margin-right:auto; font:12px var(--mono) }
+.connection,.leave,.pane-bar,.clock span,.demo-hint,.result { display:flex; align-items:center; gap:9px }
+.connection:before { content:""; width:7px; height:7px; border-radius:50%; background:#ffc075 }
+.connection[data-online=true]:before { background:var(--green); box-shadow:0 0 10px #bcff4866 }
+.leave,.arena select { padding:8px 12px; border:1px solid #373846; font-weight:600; background:#1c1e29; border-radius:8px; color:#e9e9f6 }
+.leave:hover,.arena select:hover { border-color:#63667c }
+.duel-layout { width:min(94%,1600px); margin:0 auto; display:flex; flex-direction:column; flex:1; padding-bottom:24px }
+.scoreboard { margin:24px auto; width:min(100%,1120px); display:grid; grid-template-columns:1fr 16% 1fr; align-items:center }
+.score { display:flex; align-items:center; gap:18px; min-width:0; --accent:var(--green) }
+.score.right { flex-direction:row-reverse; --accent:#b68bff }
+.portrait { width:78px; height:78px; position:relative; overflow:hidden; border-radius:14px; background:color-mix(in srgb,var(--accent) 10%,#11131d); border:1px solid color-mix(in srgb,var(--accent) 37%,transparent) }
+.portrait .fighter { width:186px; left:50%; top:0; translate:-50% -5%; bottom:auto }
+.stats { display:flex; flex-direction:column; flex:1; min-width:0; gap:6px }
+.identity,.meter,.score-text { display:flex; gap:10px; align-items:center }
+.right .identity,.right .score-text,.right .meter { flex-direction:row-reverse }
+.identity strong { font-size:20px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:-.04em }
+.identity small { color:var(--accent); font:10px var(--mono); text-transform:uppercase; letter-spacing:.07em; margin:0 }
+.meter { height:12px; gap:4px; transform:skew(-16deg) }
+.right .meter { transform:skew(16deg) }
+.meter i { flex:1; height:100%; background:color-mix(in srgb,var(--accent) 10%,#191b25); border:1px solid color-mix(in srgb,var(--accent) 12%,transparent); border-radius:2px }
+.meter .lit { background:var(--accent); box-shadow:0 0 11px color-mix(in srgb,var(--accent) 25%,transparent) }
+.score-text { color:#aeb0c2; font-size:13px }
+.score-text b { color:var(--accent); font:12px var(--mono) }
+.clock { display:grid; justify-items:center; gap:4px }
+.clock span { font:11px var(--mono); text-transform:uppercase; color:#c7c8d7; letter-spacing:.08em; gap:6px }
+.clock strong { font:800 italic 45px/1 var(--display); letter-spacing:.02em }
+.clock[data-phase=LIVE] span { color:var(--green) }
+.workspace { display:grid; grid-template-columns:minmax(320px,36fr) minmax(0,64fr); min-height:540px; height:calc(100svh - 218px); gap:18px }
+.workspace section,.result { border-radius:15px; border:1px solid #2d2f40; background:#12131d; display:flex; flex-direction:column; min-width:0; overflow:hidden }
+.pane-bar { height:55px; flex:none; padding:0 20px; border-bottom:1px solid #2b2d3a; background:#191b26; font-size:14px; font-weight:600 }
+.pane-bar svg { color:var(--green) }
+.pane-bar span,.pane-bar select { margin-left:auto; font:12px var(--mono) }
+.pane-bar span { color:#9395ab }
+.arena select { color:#eeeef5; font-size:13px; cursor:pointer; min-width:0; background:#212430 }
+.statement { overflow:auto; padding:clamp(18px,2vw,34px); scrollbar-color:#36394c transparent }
+.statement h1 { font:700 29px/1.2 "Space Grotesk Variable",sans-serif; text-transform:none; margin:0 0 12px }
+.statement h3 { font-size:15px; margin:22px 0 8px }
+.statement p { margin:0; line-height:1.65; color:#bfc1d2 }
+.statement code { color:#b5ff66 }
+.limit,.statement pre { font:13px/1.7 var(--mono); color:#cccfdf; white-space:pre-wrap; overflow-wrap:anywhere }
+.samples { display:grid; grid-template-columns:1.6fr 1fr; gap:10px }
+.samples div { display:flex; flex-direction:column }
+.samples pre { flex:1; border-radius:9px; border:1px solid #282a36; padding:12px; background:#0c0d15; margin:0; user-select:all }
+.editor-wrap { flex:1; position:relative; background:#101119; min-height:0 }
+.code-host,.editor-loading,.countdown { position:absolute; inset:0 }
+.editor-loading,.countdown { display:grid; place-items:center; align-content:center; background:#0b0d16c9; backdrop-filter:blur(3px); color:#eeeefa; font-weight:600 }
+.countdown b { font:italic 800 94px/1 var(--display); color:var(--green) }
+.simulator { padding:16px 20px; border-top:1px solid #2b2d39; background:#161822 }
+.demo-hint { color:#c8a6ff; font-size:13px; margin-bottom:14px }
+.demo-hint span { color:#aeb1c1 }
+.controls { display:flex; justify-content:space-between; gap:10px }
+.simulate,.result button { padding:10px 22px; background:var(--green); color:#14180e; border-radius:8px; font-size:14px; font-weight:700 }
+.simulate:not(:disabled):hover,.result button:hover { background:#d0ff85 }
+.simulate:disabled { cursor:default }
+.result { flex-direction:row; gap:16px; padding:16px 24px; margin-bottom:16px; background:linear-gradient(100deg,#282040,#13131e) }
+.result svg { color:#c5a1ff }
+.result p { margin:4px 0 0; font-size:13px }
+.result button { margin-left:auto; flex:none }
+@media(max-width:880px) {
+  .portrait,.room-label { display:none }
+  .connection { margin-left:auto }
+  .arena header { gap:14px }
+  .demo-hint { flex-wrap:wrap; gap:5px }
+  .workspace { gap:12px; grid-template-columns:minmax(275px,38fr) minmax(0,62fr) }
+  .scoreboard { grid-template-columns:1fr 110px 1fr }
+}
+@media(max-width:720px) {
+  .arena header { gap:10px; min-height:58px }
+  .arena .brand { font-size:22px; gap:5px }
+  .arena .brand svg { width:20px }
+  .connection,.leave { font-size:11px; padding:7px; gap:5px }
+  .scoreboard { margin:16px auto; grid-template-columns:1fr 77px 1fr }
+  .clock strong { font-size:30px }
+  .clock span { font-size:9px }
+  .clock svg,.identity small { display:none }
+  .identity strong { font-size:16px }
+  .score-text,.score-text b { font-size:10px; gap:4px }
+  .meter { gap:2px; height:9px }
+  .workspace { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto; height:auto }
+  .statement { max-height:235px; padding:16px }
+  .statement h1 { font-size:23px }
+  .statement p { font-size:14px }
+  .pane-bar { padding:0 14px; height:45px }
+  .editor-wrap { min-height:390px }
+  .simulator { padding:12px }
+  .controls select,.simulate { font-size:12px; padding:10px }
+  .result { flex-wrap:wrap; padding:16px }
+  .result button { margin:0; width:100% }
+  .result svg { display:none }
+  .right .score-text { text-align:right }
+}

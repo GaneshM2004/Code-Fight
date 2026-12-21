@@ -27,4 +27,5 @@ server:
 management.endpoints.web.exposure.include: health
 arena:
   origin: ${ARENA_ORIGIN}
+  case-key: ${ARENA_CASE_KEY}
   secure-cookie: true

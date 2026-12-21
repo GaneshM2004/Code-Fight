@@ -1,0 +1,163 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Braces, Clock3, CodeXml, Flag, FlaskConical, LogOut, Play, Swords, Trophy } from "lucide-react";
+import { Editor, languages, type Language } from "./editor";
+import { Fighter } from "./scenery";
+import { useRoom, type Room, type Player } from "./use-room";
+import "./arena.css";
+
+const verdicts: Record<string,string> = {
+  RUNNING:"Judging…", CE:"Compilation error", AC:"Accepted", WA:"Wrong answer",
+  TLE:"Time limit exceeded", CANCELED:"Canceled",
+};
+
+function Score({name, side, player, total}: {name:string; side:"left"|"right"; player?:Player; total:number}) {
+  const passed = player?.passed ?? 0;
+  return <div className={"score " + side}>
+    <div className="portrait"><Fighter side={side}/></div>
+    <div className="stats">
+      <div className="identity"><strong>{name}</strong><small>{side === "left" ? "You" : "Rival"}</small></div>
+      <div className="meter">{Array.from({length:total}, (_,i) =>
+        <i key={i} className={i < passed ? "lit" : ""}/>)}</div>
+      <div className="score-text"><b>{passed}/{total}</b>
+        <span>{player?.status ? verdicts[player.status] : player?.ready ? "Ready" : "Joining…"}</span>
+      </div>
+    </div>
+  </div>;
+}
+
+function format(seconds:number) {
+  return [Math.floor(seconds/60),seconds%60].map(x => String(x).padStart(2,"0")).join(":");
+}
+
+type Props = {
+  room:Room; handle:string; exit:()=>void;
+  post:(path:string)=>Promise<unknown>;
+  submit:(path:string,body:object)=>Promise<unknown>;
+};
+
+export function Arena({room, handle, exit, post, submit}:Props) {
+  const {frame,now,connected,onReady} = useRoom(room.id);
+  const [language, setLanguage] = useState<Language>("cpp20");
+  const [scenario, setScenario] = useState("WA");
+  const [sending,setSending] = useState(false);
+  const [error,setError] = useState("");
+  const confirm = useRef<HTMLDialogElement>(null);
+  const phase = frame?.phase ?? "PREPARING";
+  const live = phase === "LIVE";
+  const ended = phase === "VOID" || phase === "FINISHED";
+  const player = frame?.players.find(p => p.seat === room.seat);
+  const opponent = frame?.players.find(p => p.seat !== room.seat);
+  const seconds = Math.max(0,Math.ceil(((frame?.deadline ?? now) - now)/1000));
+  const countdown = Math.max(1, Math.ceil(((frame?.startsAt ?? now)-now)/1000));
+  const problem = frame?.problem;
+  const prefix = "matches/" + room.id;
+  const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? "Draw" :
+    frame.winner === room.seat ? "You win!" : "Rival wins";
+  const reason:Record<string,string> = {
+    FORFEIT:"A player left the duel.", TIME:"Time expired without a solve.", LEFT:"A player left before the start.",
+    SOLVED:"First accepted submission in server order.", NOT_READY:"Both editors did not connect in time.",
+  };
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem("lang:" + room.id);
+    if (saved && Object.hasOwn(languages,saved)) setLanguage(saved as Language);
+  }, [room.id]);
+  useEffect(() => { if (ended) confirm.current?.close(); }, [ended]);
+
+  async function simulate() {
+    setSending(true);
+    setError("");
+    try { await submit(prefix + "/submissions", {language,scenario,requestId:crypto.randomUUID()}); }
+    catch (e) { setError((e as Error).message); }
+    finally { setSending(false); }
+  }
+
+  async function leave() {
+    confirm.current?.close();
+    try { await post(prefix + "/leave"); exit(); }
+    catch(e) { setError((e as Error).message); }
+  }
+
+  return <div className="arena">
+    <header>
+      <div className="brand"><Swords size={29}/><span>CODE<b>FIGHT</b></span></div>
+      <span className="room-label">{room.mode === "PRIVATE" ? "Private" : "Random"} room · {room.id.slice(0,8)}</span>
+      <div className="connection" data-online={connected}>{ended ? "Round over" : connected ? "Connected" : "Reconnecting…"}</div>
+      <button className="leave" disabled={phase==="SETTLING"} onClick={() => ended ? exit() : confirm.current?.showModal()}>
+        <LogOut size={16}/>{ended ? "Lobby" : "Leave room"}
+      </button>
+    </header>
+    <div className="duel-layout">
+      <div className="scoreboard">
+        <Score name={handle} side="left" player={player} total={frame?.total ?? 10}/>
+        <div className="clock" data-phase={phase}>
+          <span><Clock3 size={14}/>{ended ? "Final" : live ? "Live" : phase === "READY" ? "Starts in" :
+            phase==="SETTLING" ? "Settling" : "Matching"}</span>
+          <strong>{phase === "READY" ? countdown : phase === "PREPARING" ? "VS" :
+            ended ? "GG" : format(seconds)}</strong>
+        </div>
+        <Score name={room.opponent} side="right" player={opponent} total={frame?.total ?? 10}/>
+      </div>
+      {ended && <section className="result" role="status">
+        <Trophy/><div><h2>{headline}</h2>
+          <p>{reason[frame?.reason ?? ""]} Simulated results only.</p></div>
+        <button onClick={exit}>Back to lobby</button>
+      </section>}
+      <div className="workspace">
+        <section className="problem-pane">
+          <div className="pane-bar"><Braces size={18}/>Problem<span>01 / 01</span></div>
+          <div className="statement">{problem ? <>
+            <h1>{problem.title}</h1>
+            <p>{problem.statement}</p>
+            <h3>Input &amp; output</h3>
+            <p>Read the number of cases <code>T</code>. Each case starts with <code>n</code> and <code>k</code>, followed by <code>n</code> integers on the next line. Print one result per line.</p>
+            <h3>Constraints</h3>
+            {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
+            <div className="samples">
+              <div><h3>Sample input</h3><pre>{problem.input}</pre></div>
+              <div><h3>Output</h3><pre>{problem.output}</pre></div>
+            </div>
+          </> : <><h1>Match found</h1><p>Waiting for both editors to load…</p></>}</div>
+        </section>
+        <section className="solution-pane">
+          <div className="pane-bar"><CodeXml size={18}/>{languages[language][2]}
+            <select aria-label="Language" value={language} onChange={e => {
+              setLanguage(e.target.value as Language);
+              sessionStorage.setItem("lang:"+room.id,e.target.value);
+            }}>
+              {Object.entries(languages).map(([value,[label]])=><option value={value} key={value}>{label}</option>)}
+            </select>
+          </div>
+          <div className="editor-wrap">
+            <Editor room={room.id} language={language} locked={!live || seconds===0} onReady={onReady}/>
+            {phase==="READY" && <div className="countdown" aria-live="polite">Round starts in <b>{countdown}</b></div>}
+          </div>
+          <div className="simulator">
+            <div className="demo-hint"><FlaskConical size={16}/><strong>Mock judge</strong>
+              <span>Simulated verdicts only. Your code stays in this tab.</span></div>
+            <div className="controls">
+              <select value={scenario} aria-label="Simulated verdict" onChange={e=>setScenario(e.target.value)}>
+                <option value="WA">Wrong answer · 6/10</option>
+                <option value="TLE">Time limit exceeded</option>
+                <option value="CE">Compilation error</option>
+                <option value="AC">Accepted · 10/10</option>
+              </select>
+              <button className="simulate" disabled={!live || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={simulate}>
+                <Play size={15} fill="currentColor"/>{player?.status==="RUNNING" ? "Judging…" : "Simulate"}
+              </button>
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </div>
+        </section>
+      </div>
+    </div>
+    <dialog ref={confirm}>
+      <h2>Leave this duel?</h2>
+      <p>{live ? "Your rival will win by forfeit." : "Leaving will cancel this round."}</p>
+      <button className="action primary" onClick={()=>confirm.current?.close()}>Keep playing</button>
+      <button className="action" onClick={leave}><Flag size={17}/>Confirm leave</button>
+    </dialog>
+  </div>;
+}

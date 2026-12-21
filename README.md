@@ -2,9 +2,11 @@
 
 Enter a temporary handle, then join a random opponent or invite a friend with a single-use private link. Each player needs a separate browser profile.
 
-## Milestone 1 · Matchmaking
+## Milestone 2 · Live duels
 
-This preview ends when both seats are reserved. Either player can leave. A room automatically closes after two minutes. The [architecture draft](BLUEPRINT.md) describes the planned duel and judge.
+When both Monaco editors are ready, a shared countdown starts a ten-minute round. Pick a simulated verdict and click **Simulate** to see your progress in the other window. Try a wrong answer and then an accepted solution. The first accepted submission by server order wins.
+
+The mock judge exercises the round lifecycle without compiling code. Drafts stay in this tab. See the [architecture draft](BLUEPRINT.md) for the planned judge.
 
 ## Run locally
 
@@ -26,6 +28,8 @@ npm.cmd run dev
 ```
 
 Open [localhost:3000](http://localhost:3000) in a regular window and a separate private window. Tabs in one browser profile share the same guest cookie. Try **Find opponent** in both, or open a host's private link in the other window. The lobby uses the exact origin above for write requests. The [API health endpoint](http://127.0.0.1:8080/actuator/health) checks the backing services.
+
+The web build bundles Monaco and its worker under `web/public/monaco`. The editor works without a CDN. Each language keeps its own draft in the current tab's session storage up to 65,536 UTF-16 units. Reload the tab during a duel to rejoin. Closing the tab loses local drafts. Leaving before the start cancels the match. Leaving a live match forfeits it. Disconnecting alone lets the clock continue.
 
 Stop the servers with Ctrl+C. Run `docker compose stop` to keep the local volumes.
 
@@ -54,7 +58,11 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 | POST | `/invites` | Create a 10-minute private invite. Returns its ID and URL fragment once. |
 | POST | `/invites/{id}/heartbeat` or `/invites/{id}/cancel` | Renew host readiness for 15 seconds or close the invite. |
 | POST | `/invites/redeem` | Send `{"token":"..."}` after extracting the fragment in the browser. |
-| POST | `/matches/{id}/leave` | End the room and release both seats. |
+| POST | `/matches/{id}/leave` | Cancel before the start or forfeit while live. |
+| GET (upgrade) | `/ws/{id}` | Authenticated WebSocket. Send plain text READY after editor initialization and SYNC to refresh. |
+| POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and scenario (WA, TLE, CE, AC). |
+
+Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five seconds while waiting. After PAIRED, lobby polling stops and a room socket takes over. The server derives the guest and seat from the cookie and match membership.
 
 ## Ownership and recovery
 

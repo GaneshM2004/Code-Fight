@@ -22,9 +22,12 @@ class Lobby {
     private final JdbcTemplate db;
     private final MatchQueue queue;
 
-    Lobby(JdbcTemplate db, MatchQueue queue) {
+    private final Rounds rounds;
+
+    Lobby(JdbcTemplate db, MatchQueue queue, Rounds rounds) {
         this.db = db;
         this.queue = queue;
+        this.rounds = rounds;
     }
 
     @Transactional(readOnly = true)
@@ -164,24 +167,18 @@ class Lobby {
     }
 
     void leave(UUID guest, UUID match) {
-        int changed = db.update("""
-                UPDATE arena_match SET phase='VOID', ended_at=clock_timestamp()
-                WHERE id=? AND phase='PREPARING'
-                AND EXISTS(SELECT FROM seat WHERE match_id=? AND guest_id=? AND released_at IS NULL)
-                """, match, match, guest);
-        if (changed == 0) throw new LobbyFailure(NOT_FOUND, "Active match not found");
-        db.update("UPDATE seat SET released_at=clock_timestamp() WHERE match_id=?", match);
+        rounds.leave(guest, match);
     }
 
     void expire() {
         // Bound each sweep and let replicas divide the work without a leader.
         db.update("""
                 WITH expired AS (
-                  SELECT id FROM arena_match WHERE phase='PREPARING'
+                  SELECT id FROM arena_match WHERE phase='PREPARING' AND wake_at IS NULL
                     AND created_at < now()-interval '2 minutes'
                   ORDER BY created_at LIMIT 250 FOR UPDATE SKIP LOCKED
                 ), ended AS (
-                  UPDATE arena_match SET phase='VOID',ended_at=now()
+                  UPDATE arena_match SET phase='VOID',ended_at=now(),revision=revision+1,reason='NOT_READY'
                   WHERE id IN (SELECT id FROM expired) RETURNING id
                 )
                 UPDATE seat SET released_at=now() WHERE match_id IN (SELECT id FROM ended)

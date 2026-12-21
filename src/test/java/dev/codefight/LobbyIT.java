@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Testcontainers
 @DirtiesContext
-@SpringBootTest(properties = {"arena.origin=https://arena.test", "arena.worker=false",
+@SpringBootTest(properties = {"arena.origin=https://arena.test", "arena.worker=false", "arena.case-key=integration-only-test-case-secret",
         "spring.datasource.hikari.connection-timeout=30000"})
 @AutoConfigureMockMvc
 class LobbyIT {
@@ -56,10 +56,12 @@ class LobbyIT {
     @Autowired StringRedisTemplate redis;
     @Autowired MockMvc api;
     @Autowired RateLimiter limiter;
+    @Autowired Rounds rounds;
+    @Autowired RoomViews views;
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE invite, seat, arena_match, guest");
+        db.execute("TRUNCATE mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
@@ -237,6 +239,94 @@ class LobbyIT {
         assertThat(db.queryForObject("SELECT count(DISTINCT guest_id) FROM seat", Integer.class)).isEqualTo(1000);
         assertThat(db.queryForObject("SELECT count(*) FROM arena_match", Integer.class)).isEqualTo(500);
         assertThat(redis.opsForHash().size("mm:{in}:state")).isZero();
+    }
+
+    private UUID match(List<UUID> users) {
+        var link = lobby.host(users.getFirst());
+        lobby.redeem(users.get(1), link.fragment().substring(8));
+        return db.queryForObject("SELECT id FROM arena_match", UUID.class);
+    }
+
+    private UUID live(List<UUID> users) {
+        var id = match(users);
+        rounds.ready(id, users.getFirst());
+        rounds.ready(id, users.getFirst());
+        assertThat(views.read(id).phase()).isEqualTo("PREPARING");
+        rounds.ready(id, users.get(1));
+        var countdown = views.read(id);
+        assertThat(countdown.phase()).isEqualTo("READY");
+        assertThat(countdown.deadline() - countdown.startsAt()).isEqualTo(600000L);
+        assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
+                .isInstanceOf(LobbyFailure.class);
+        db.update("UPDATE arena_match SET starts_at=now()-interval '5 seconds'");
+        rounds.tick(id);
+        assertThat(views.read(id).phase()).isEqualTo("LIVE");
+        return id;
+    }
+
+    private MockJudge.Request request(String lang, String result) {
+        return new MockJudge.Request(UUID.randomUUID(), MockJudge.Language.valueOf(lang),
+                MockJudge.Scenario.valueOf(result));
+    }
+
+    @Test
+    void earlierCorrectSubmissionBeatsFasterVerdictAndRetriesAreIdempotent() {
+        var users = guests(3);
+        var id = live(users);
+        var first = request("java21","AC");
+        assertThat(views.participant(id, users.getLast())).isFalse();
+        assertThatThrownBy(() -> rounds.submit(id, users.getLast(), first)).isInstanceOf(LobbyFailure.class);
+        assertThat(rounds.submit(id, users.getFirst(), first).ordinal()).isOne();
+        assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
+                .isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(() -> rounds.submit(id, users.getFirst(),
+                new MockJudge.Request(first.requestId(), first.language(), MockJudge.Scenario.WA)))
+                .isInstanceOf(LobbyFailure.class);
+        rounds.submit(id, users.get(1), request("python3","AC"));
+        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds' WHERE ordinal=2");
+        rounds.tick(id);
+        assertThat(views.read(id).phase()).isEqualTo("SETTLING");
+        assertThat(views.read(id).players().getLast().status()).isEqualTo("AC");
+        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds'");
+        rounds.tick(id);
+        assertThat(views.read(id).winner()).isOne();
+        assertThat(views.read(id).phase()).isEqualTo("FINISHED");
+        assertThat(rounds.submit(id, users.getFirst(), first).ordinal()).isOne();
+        assertThat(activeSeats()).isZero();
+        assertThat(redis.opsForHash().get("room:{" + id + "}:snapshot","frame").toString())
+                .contains("FINISHED").doesNotContain("scenario","token","manifest","language","guestId");
+    }
+
+    @Test
+    void readyTimeoutVoidsAndReleases() {
+        var users = guests(2);
+        var id = match(users);
+        rounds.ready(id, users.getFirst());
+        db.update("UPDATE arena_match SET wake_at=now()-interval '1 second'");
+        rounds.tick(id);
+        assertThat(views.read(id).reason()).isEqualTo("NOT_READY");
+        assertThat(activeSeats()).isZero();
+    }
+
+    @Test
+    void deadlineRejectsLateEntriesAndSettlesPendingFailuresAsDraw() {
+        var users = guests(2);
+        var id = live(users);
+        rounds.submit(id, users.getFirst(), request("c","TLE"));
+        rounds.submit(id, users.getLast(), request("cpp20","CE"));
+        db.update("UPDATE arena_match SET deadline=now()");
+        assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
+                .isInstanceOf(LobbyFailure.class);
+        rounds.tick(id);
+        assertThat(views.read(id).phase()).isEqualTo("SETTLING");
+        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds'");
+        rounds.tick(id);
+        var frame = views.read(id);
+        assertThat(frame.players()).extracting(ArenaFrame.Player::status).containsExactly("TLE","CE");
+        assertThat(frame.players()).extracting(ArenaFrame.Player::passed).containsExactly(3,0);
+        assertThat(frame.winner()).isNull();
+        assertThat(frame.reason()).isEqualTo("TIME");
+        assertThat(activeSeats()).isZero();
     }
 
     private int activeSeats() {

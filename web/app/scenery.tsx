@@ -1,5 +1,5 @@
 // Hand-drawn tiles, mirrored around the lobby. No client-side randomness during hydration.
-function Fighter({ side }: { side: "left" | "right" }) {
+export function Fighter({ side }: { side: "left" | "right" }) {
   return <div className={"fighter " + side}>
     <svg viewBox="0 0 110 95" fill="#0b0d18" shapeRendering="crispEdges">
       {/* scarf */}

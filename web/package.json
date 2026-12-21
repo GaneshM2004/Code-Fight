@@ -2,6 +2,8 @@
   "name": "code-fight-lobby",
   "private": true,
   "scripts": {
+    "predev": "node scripts/editor.mjs",
+    "prebuild": "node scripts/editor.mjs",
     "dev": "next dev --hostname localhost",
     "build": "next build",
     "start": "next start --hostname localhost",
@@ -13,6 +15,7 @@
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "lucide-react": "^1.94.0",
+    "monaco-editor": "^0.58.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -22,6 +25,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.3"
   }
 }

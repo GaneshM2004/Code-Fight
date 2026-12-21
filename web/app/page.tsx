@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CircleHelp, Copy, Dices, Link2, LoaderCircle, Swords, UserRound, X } from "lucide-react";
 import { Scenery } from "./scenery";
+import { Arena } from "./arena";
+import { preloadEditor } from "./editor";
 
 type View = {
   handle: string;
@@ -50,6 +52,7 @@ export default function Home() {
   const share = link && link.inviteId === view?.inviteId ? window.location.origin + "/" + link.fragment : "";
 
   useEffect(() => {
+    void preloadEditor().catch(() => {});
     function readInvite() {
       const code = new URLSearchParams(window.location.hash.slice(1)).get("invite");
       if (!code) return;
@@ -68,7 +71,7 @@ export default function Home() {
 
   // One poll at a time. Invalidate any outstanding response before a user action.
   useEffect(() => {
-    if (pending) return;
+    if (pending || paired) return;
     const current = ++generation.current;
     let timer: ReturnType<typeof setTimeout>;
     let beat = Date.now();
@@ -85,7 +88,7 @@ export default function Home() {
         if (heartbeat) beat = Date.now();
         setOnline(true);
         setView(next);
-        if (next.state === "IDLE" && !idle) setMessage(paired ? "Room closed." : "Your spot expired. Try again.");
+        if (next.state === "IDLE" && !idle) setMessage("Your spot expired. Try again.");
       } catch (error) {
         if (current !== generation.current) return;
         if (error instanceof ApiError && error.status === 401) {
@@ -97,7 +100,7 @@ export default function Home() {
         }
       }
       if (current === generation.current) {
-        timer = setTimeout(refresh, retry ? 3000 : idle ? 15000 : paired ? 2500 : 800);
+        timer = setTimeout(refresh, retry ? 3000 : idle ? 15000 : 700);
       }
     }
     void refresh();
@@ -143,7 +146,17 @@ export default function Home() {
     input.current?.focus();
   }
 
-  const title = paired ? "Match found" : hosting ? "Room ready" : !idle ? "Finding rival" :
+  if (paired && view?.match) {
+    return <Arena key={view.match.id} room={view.match} handle={view.handle}
+      post={path => request(path, {})} submit={(path, body) => request(path, body)}
+      exit={() => {
+        clearLink();
+        setMessage("");
+        setView({handle:view.handle, state:"IDLE"});
+      }} />;
+  }
+
+  const title = hosting ? "Room ready" : !idle ? "Finding rival" :
     incoming ? "Join a duel" : "Enter the arena";
 
   return <div className="shell">
@@ -174,12 +187,7 @@ export default function Home() {
                 <Link2 size={20}/> Create private room
               </button>}
           <small>{view ? "Guest session active" : "No sign-up required"}</small>
-        </form> : paired && view?.match ? <>
-          <div className="duel"><strong>{view.handle}</strong><em>VS</em><strong>{view.match.opponent}</strong></div>
-          <p>{view.match.mode === "PRIVATE" ? "Private" : "Random"} room · {view.match.id.slice(0, 8)}</p>
-          <p>Both seats are reserved. This matchmaking preview ends here.</p>
-          <button className="action" disabled={pending} onClick={() => act("matches/" + view.match!.id + "/leave")}>Leave room</button>
-        </> : hosting ? <>
+        </form> : hosting ? <>
           <p>Share this single-use link. Keep this tab open while your rival joins.</p>
           {share ? <>
             <input className="share" aria-label="Room link" readOnly value={share} onFocus={e => e.target.select()}/>
@@ -197,13 +205,13 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.1</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.2</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
       <p>Find the next available player or share a private room link. Links expire after ten minutes. Keep this tab open to stay available.</p>
-      <p>This preview tests matchmaking. Paired rooms close after two minutes or when either player leaves.</p>
+      <p>When both editors load, a countdown starts your ten-minute duel. In this preview you choose a simulated verdict. Your code stays in this tab.</p>
     </dialog>
   </div>;
 }
