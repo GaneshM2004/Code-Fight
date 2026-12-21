@@ -1,0 +1,5 @@
+spring.datasource.password: ${DB_PASSWORD:codefight_local}
+server.address: 127.0.0.1
+arena:
+  origin: ${ARENA_ORIGIN:http://localhost:3000}
+  secure-cookie: false

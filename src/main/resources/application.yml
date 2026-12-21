@@ -1,0 +1,30 @@
+spring:
+  application.name: code-fight
+  threads.virtual.enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:55432/codefight}
+    username: ${DB_USER:codefight}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 16
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate.ddl-auto: validate
+  data.redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:56379}
+    connect-timeout: 1s
+    timeout: 2s
+    repositories.enabled: false
+  jackson.default-property-inclusion: non_null
+  transaction.default-timeout: 5s
+server:
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
+management.endpoints.web.exposure.include: health
+arena:
+  origin: ${ARENA_ORIGIN}
+  secure-cookie: true

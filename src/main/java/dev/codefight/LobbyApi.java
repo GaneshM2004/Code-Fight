@@ -1,0 +1,94 @@
+package dev.codefight;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
+
+import static dev.codefight.Sessions.COOKIE;
+
+@RestController
+@RequestMapping("/api")
+class LobbyApi {
+    record NewGuest(@NotNull @Pattern(regexp = "[a-zA-Z0-9_]{2,24}") String handle) {}
+    record Redeem(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String token) {}
+    enum Update { heartbeat, cancel }
+
+    private final Sessions sessions;
+    private final RateLimiter limits;
+    private final Lobby lobby;
+
+    LobbyApi(Sessions sessions, RateLimiter limits, Lobby lobby) {
+        this.sessions = sessions;
+        this.limits = limits;
+        this.lobby = lobby;
+    }
+
+    @PostMapping("/guests")
+    ResponseEntity<Void> enter(@Valid @RequestBody NewGuest body, HttpServletRequest request,
+                               @CookieValue(name = COOKIE, required = false) String token) {
+        if (sessions.find(token).isPresent()) return ResponseEntity.noContent().build();
+        limits.require("enter:" + request.getRemoteAddr());
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, sessions.create(body.handle()).toString()).build();
+    }
+
+    @GetMapping("/lobby")
+    Lobby.View state(@CookieValue(name = COOKIE, required = false) String token) {
+        return lobby.view(sessions.require(token));
+    }
+
+    private Guest admitting(String token) {
+        Guest guest = sessions.require(token);
+        limits.require("join:" + guest.id());
+        return guest;
+    }
+
+    @PostMapping("/queue")
+    Lobby.View join(@CookieValue(name = COOKIE, required = false) String token) {
+        Guest guest = admitting(token);
+        lobby.join(guest.id());
+        return lobby.view(guest);
+    }
+
+    @PostMapping("/queue/{ticket}/{action}")
+    Lobby.View queue(@CookieValue(name = COOKIE, required = false) String token,
+                     @PathVariable UUID ticket, @PathVariable Update action) {
+        Guest guest = sessions.require(token);
+        lobby.updateQueue(guest.id(), ticket, action == Update.cancel);
+        return lobby.view(guest);
+    }
+
+    @PostMapping("/invites")
+    Lobby.Link create(@CookieValue(name = COOKIE, required = false) String token) {
+        return lobby.host(admitting(token).id());
+    }
+
+    @PostMapping("/invites/{id}/{action}")
+    Lobby.View invite(@CookieValue(name = COOKIE, required = false) String token,
+                      @PathVariable UUID id, @PathVariable Update action) {
+        Guest guest = sessions.require(token);
+        lobby.updateInvite(guest.id(), id, action == Update.cancel);
+        return lobby.view(guest);
+    }
+
+    @PostMapping("/invites/redeem")
+    Lobby.View redeem(@CookieValue(name = COOKIE, required = false) String token,
+                      @Valid @RequestBody Redeem body) {
+        Guest guest = admitting(token);
+        lobby.redeem(guest.id(), body.token());
+        return lobby.view(guest);
+    }
+
+    @PostMapping("/matches/{id}/leave")
+    Lobby.View leave(@CookieValue(name = COOKIE, required = false) String token, @PathVariable UUID id) {
+        Guest guest = sessions.require(token);
+        lobby.leave(guest.id(), id);
+        return lobby.view(guest);
+    }
+}
