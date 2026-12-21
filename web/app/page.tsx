@@ -205,13 +205,13 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.2</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.3</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
       <p>Find the next available player or share a private room link. Links expire after ten minutes. Keep this tab open to stay available.</p>
-      <p>When both editors load, a countdown starts your ten-minute duel. In this preview you choose a simulated verdict. Your code stays in this tab.</p>
+      <p>When both editors load, a countdown starts your ten-minute duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
     </dialog>
   </div>;
 }

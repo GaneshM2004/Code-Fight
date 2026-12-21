@@ -32,7 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Testcontainers
 @DirtiesContext
-@SpringBootTest(properties = {"arena.origin=https://arena.test", "arena.worker=false", "arena.case-key=integration-only-test-case-secret",
+@SpringBootTest(properties = {"arena.origin=https://arena.test", "arena.worker=false",
+        "arena.source-key=source-test-only-strong-key-12345678","arena.worker-token=worker-test-only-strong-key-12345678", "arena.case-key=integration-only-test-case-secret",
         "spring.datasource.hikari.connection-timeout=30000"})
 @AutoConfigureMockMvc
 class LobbyIT {
@@ -57,11 +58,13 @@ class LobbyIT {
     @Autowired MockMvc api;
     @Autowired RateLimiter limiter;
     @Autowired Rounds rounds;
+    @Autowired JudgeQueue jobs;
+    @Autowired ProblemBank bank;
     @Autowired RoomViews views;
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE mock_submission, invite, seat, arena_match, guest");
+        db.execute("TRUNCATE judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
@@ -248,6 +251,7 @@ class LobbyIT {
     }
 
     private UUID live(List<UUID> users) {
+        jobs.heartbeat();
         var id = match(users);
         rounds.ready(id, users.getFirst());
         rounds.ready(id, users.getFirst());
@@ -264,9 +268,73 @@ class LobbyIT {
         return id;
     }
 
-    private MockJudge.Request request(String lang, String result) {
-        return new MockJudge.Request(UUID.randomUUID(), MockJudge.Language.valueOf(lang),
-                MockJudge.Scenario.valueOf(result));
+    private Judge.Request request(String lang, String source) {
+        return new Judge.Request(UUID.randomUUID(), Judge.Language.valueOf(lang), source);
+    }
+
+    private Judge.Task take() {
+        jobs.publish();
+        return rounds.claim(jobs.take());
+    }
+
+    private String correct(UUID id) {
+        var problem = bank.choose(id);
+        var cases = bank.generate(id,problem,problem.equals("peak-v1")
+                ? ProblemBank.Generator.WINDOW : ProblemBank.Generator.PAIRS);
+        return cases.cases().stream().map(test -> test.answer() + "\n")
+                .collect(java.util.stream.Collectors.joining());
+    }
+
+    private boolean deliver(Judge.Task task, Judge.Signal status, String data) {
+        return rounds.report(new Judge.Report(task.id(),task.lease(),task.entry(),"test",
+                new Judge.Result(status,data.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        status == Judge.Signal.CE ? "private compiler detail" : "",100L,200L)));
+    }
+
+    @Test
+    void leaseRecoveryRejectsStaleOutputAndPurgesSource() {
+        var users = guests(2);
+        var id = live(users);
+        var source = "print('private draft')";
+        rounds.submit(id,users.getFirst(),request("python3",source));
+        var first = take();
+        assertThat(first.source()).isEqualTo(source.getBytes());
+        assertThat(db.queryForObject("SELECT source_enc FROM submission",byte[].class)).isNotEqualTo(first.source());
+        db.update("UPDATE submission SET lease_until=now()-interval '1 second'");
+        db.update("UPDATE judge_outbox SET due_at=now()");
+        var retry = take();
+        assertThat(retry.lease()).isNotEqualTo(first.lease());
+        assertThat(deliver(first,Judge.Signal.OUTPUT,correct(id))).isFalse();
+        assertThat(deliver(retry,Judge.Signal.OUTPUT,correct(id)+"999\n")).isTrue();
+        assertThat(views.read(id).players().getFirst().status()).isEqualTo("WA");
+        assertThat(db.queryForObject("SELECT source_enc FROM submission",byte[].class)).isNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM judge_outbox",Integer.class)).isZero();
+    }
+
+    @Test
+    void unavailableWorkerInputLimitsAndMachineAuthentication() throws Exception {
+        api.perform(post("/internal/judge/next")).andExpect(status().isForbidden());
+        api.perform(write("/internal/judge/next")).andExpect(status().isNotFound());
+        var users = guests(2);
+        var id = live(users);
+        assertThatThrownBy(() -> rounds.submit(id,users.getFirst(),request("c","é".repeat(40000))))
+                .isInstanceOf(LobbyFailure.class).hasMessageContaining("64 KiB");
+        redis.delete(JudgeQueue.ONLINE);
+        assertThatThrownBy(() -> rounds.submit(id,users.getFirst(),request("c","x")))
+                .isInstanceOf(LobbyFailure.class).hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void infrastructureFailureRetriesThenVoidsWithoutAwardingOpponent() {
+        var users = guests(2);
+        var id = live(users);
+        rounds.submit(id,users.getFirst(),request("c","x"));
+        deliver(take(),Judge.Signal.ERROR,"");
+        assertThat(views.read(id).phase()).isEqualTo("LIVE");
+        deliver(take(),Judge.Signal.ERROR,"");
+        assertThat(views.read(id).reason()).isEqualTo("JUDGE_ERROR");
+        assertThat(views.read(id).winner()).isNull();
+        assertThat(activeSeats()).isZero();
     }
 
     @Test
@@ -280,15 +348,14 @@ class LobbyIT {
         assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
                 .isInstanceOf(LobbyFailure.class);
         assertThatThrownBy(() -> rounds.submit(id, users.getFirst(),
-                new MockJudge.Request(first.requestId(), first.language(), MockJudge.Scenario.WA)))
+                new Judge.Request(first.requestId(), first.language(), "changed")))
                 .isInstanceOf(LobbyFailure.class);
+        var earlier = take();
         rounds.submit(id, users.get(1), request("python3","AC"));
-        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds' WHERE ordinal=2");
-        rounds.tick(id);
+        deliver(take(), Judge.Signal.OUTPUT, correct(id));
         assertThat(views.read(id).phase()).isEqualTo("SETTLING");
         assertThat(views.read(id).players().getLast().status()).isEqualTo("AC");
-        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds'");
-        rounds.tick(id);
+        deliver(earlier, Judge.Signal.OUTPUT, correct(id));
         assertThat(views.read(id).winner()).isOne();
         assertThat(views.read(id).phase()).isEqualTo("FINISHED");
         assertThat(rounds.submit(id, users.getFirst(), first).ordinal()).isOne();
@@ -313,14 +380,20 @@ class LobbyIT {
         var users = guests(2);
         var id = live(users);
         rounds.submit(id, users.getFirst(), request("c","TLE"));
+        var first = take();
         rounds.submit(id, users.getLast(), request("cpp20","CE"));
+        var second = take();
         db.update("UPDATE arena_match SET deadline=now()");
         assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
                 .isInstanceOf(LobbyFailure.class);
         rounds.tick(id);
         assertThat(views.read(id).phase()).isEqualTo("SETTLING");
-        db.update("UPDATE mock_submission SET received_at=now()-interval '5 seconds'");
-        rounds.tick(id);
+        String sample = correct(id).lines().limit(3).collect(java.util.stream.Collectors.joining("\n"))+"\n";
+        deliver(first,Judge.Signal.PROGRESS,sample);
+        deliver(first,Judge.Signal.TLE,"");
+        deliver(second,Judge.Signal.CE,"");
+        assertThat(rounds.feedback(id, users.getLast(),2).diagnostic()).contains("private compiler detail");
+        assertThatThrownBy(() -> rounds.feedback(id, users.getFirst(),2)).isInstanceOf(LobbyFailure.class);
         var frame = views.read(id);
         assertThat(frame.players()).extracting(ArenaFrame.Player::status).containsExactly("TLE","CE");
         assertThat(frame.players()).extracting(ArenaFrame.Player::passed).containsExactly(3,0);

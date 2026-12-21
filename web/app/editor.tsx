@@ -108,8 +108,8 @@ export function preloadEditor() {
   return loading;
 }
 
-export function Editor({room, language, locked, onReady}: {
-  room: string; language: Language; locked: boolean; onReady: () => void;
+export function Editor({room, language, locked, onReady, onChange}: {
+  room: string; language: Language; locked: boolean; onReady: () => void; onChange: (source:string) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Monaco.IStandaloneCodeEditor | null>(null);
@@ -144,13 +144,15 @@ export function Editor({room, language, locked, onReady}: {
     const model = window.CodeFightMonaco.editor.createModel(
       sessionStorage.getItem(key) ?? starters[language], languages[language][1]);
     instance.current.setModel(model);
+    onChange(model.getValue());
     const sub = model.onDidChangeContent(() => {
+      onChange(model.getValue());
       if (model.getValueLength() <= 65536) sessionStorage.setItem(key, model.getValue());
       else sessionStorage.removeItem(key);
     });
     onReady();
     return () => {sub.dispose(); model.dispose();};
-  }, [loaded, room, language, onReady]);
+  }, [loaded, room, language, onReady, onChange]);
 
   useEffect(() => {instance.current?.updateOptions({readOnly:locked});}, [locked, loaded]);
 

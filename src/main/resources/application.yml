@@ -26,6 +26,8 @@ server:
     include-stacktrace: never
 management.endpoints.web.exposure.include: health
 arena:
+  source-key: ${ARENA_SOURCE_KEY}
+  worker-token: ${ARENA_WORKER_TOKEN:}
   origin: ${ARENA_ORIGIN}
   case-key: ${ARENA_CASE_KEY}
   secure-cookie: true

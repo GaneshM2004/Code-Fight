@@ -1,25 +1,39 @@
 # Code Fight
 
-Enter a temporary handle, then join a random opponent or invite a friend with a single-use private link. Each player needs a separate browser profile.
+Code Fight is a real-time, two-player coding arena built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle, find the next available opponent or send a single-use private room link. When both Monaco editors load, a three-second countdown starts a shared ten-minute round.
 
-## Milestone 2 · Live duels
+**Local development only.** Use **Submit code** to compile and run C17, C++20, OpenJDK 21, CPython 3 or PyPy3 against the shared hidden batch. The first accepted submission by server order wins. Only the author can retrieve compiler diagnostics. See [judge operations](runner/README.md) for isolation, budgets, queue recovery and deployment limits.
 
-When both Monaco editors are ready, a shared countdown starts a ten-minute round. Pick a simulated verdict and click **Simulate** to see your progress in the other window. Try a wrong answer and then an accepted solution. The first accepted submission by server order wins.
+## Milestones
 
-The mock judge exercises the round lifecycle without compiling code. Drafts stay in this tab. See the [architecture draft](BLUEPRINT.md) for the planned judge.
+| Source snapshot | What you can try |
+| --- | --- |
+| [1 · Matchmaking](https://github.com/GaneshM2004/Code-Fight/tree/milestone-1) | Pair two guests through the Redis queue or redeem a private link. |
+| [2 · Live arena](https://github.com/GaneshM2004/Code-Fight/tree/milestone-2) | Open Monaco in both windows, simulate a verdict and watch progress over WebSockets. |
+| [3 · Docker judge](https://github.com/GaneshM2004/Code-Fight/tree/milestone-3) | Submit code to an isolated worker and compare results against ten generated cases. |
+
+The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
 ## Run locally
 
-Use JDK 21, Maven 3.9+, Docker with Compose and Node.js 24 with npm. Start with a separate local database for this snapshot. Later milestones add database migrations.
+Use JDK 21, Maven 3.9+, Docker with Compose and Linux x86-64 containers using cgroup v2, and Node.js 24 with npm. In PowerShell, set JAVA_HOME to your JDK 21 directory if Maven defaults to a different JDK.
 
-From the project root in PowerShell, start the databases and API.
+From the project root, build the runner images once and again after changing the runner. Start the databases and API.
 
 ```powershell
+.\runner\build.ps1
 docker compose up -d --wait
-mvn.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
+mvn.cmd package -DskipTests
+java -jar target/code-fight-0.3.0-SNAPSHOT.jar --spring.profiles.active=local
 ```
 
-In a second terminal, start the lobby.
+In a second terminal at the project root, start the execution worker after the API is running. Wait for the sandbox preflight message. The local API generates a shared credential in the ignored .local directory.
+
+```powershell
+java -jar target/code-fight-0.3.0-SNAPSHOT.jar judge
+```
+
+In a third terminal, start the lobby.
 
 ```powershell
 Set-Location web
@@ -31,19 +45,27 @@ Open [localhost:3000](http://localhost:3000) in a regular window and a separate 
 
 The web build bundles Monaco and its worker under `web/public/monaco`. The editor works without a CDN. Each language keeps its own draft in the current tab's session storage up to 65,536 UTF-16 units. Reload the tab during a duel to rejoin. Closing the tab loses local drafts. Leaving before the start cancels the match. Leaving a live match forfeits it. Disconnecting alone lets the clock continue.
 
-Stop the servers with Ctrl+C. Run `docker compose stop` to keep the local volumes.
+Stop the worker and both servers with Ctrl+C. Run `docker compose stop` to stop the backing services and keep the local volumes. PostgreSQL and Redis bind to loopback ports 55432 and 56379.
 
 ## Verify
 
-Run `mvn.cmd verify` at the project root with Docker running. The integration tests use disposable PostgreSQL and Redis containers.
+```powershell
+$env:CHECK_SANDBOX = "1"
+mvn.cmd verify
+```
 
-With the API and lobby running, use the following commands in `web` to run the browser tests with installed Chrome.
+CHECK_SANDBOX enables the real toolchain fixtures and needs the five local images. The Maven integration suite launches its own disposable PostgreSQL 17 and Redis 7.4 containers. It requires Docker and never targets the Compose data. The concurrency case releases 1,000 distinct service calls plus 50 duplicate calls through a common gate, then drains proposals and checks all 500 matches. The test allows 30 seconds to obtain a JDBC connection on slower Docker hosts. This checks correctness under contention, not an HTTP latency target.
+
+For the UI, run the following in `web` after installing dependencies. Run the browser tests with the API, judge worker and lobby up. For a production preview stop the dev server before building, then run `npm.cmd run start` in another terminal.
 
 ```powershell
 npm.cmd run typecheck
+npm.cmd run build
 $env:CHROME_CHANNEL = "chrome"
 npm.cmd run test:e2e
 ```
+
+With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. The game timer and oracle tests live in the Java suite.
 
 ## API
 
@@ -60,9 +82,18 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 | POST | `/invites/redeem` | Send `{"token":"..."}` after extracting the fragment in the browser. |
 | POST | `/matches/{id}/leave` | Cancel before the start or forfeit while live. |
 | GET (upgrade) | `/ws/{id}` | Authenticated WebSocket. Send plain text READY after editor initialization and SYNC to refresh. |
-| POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and scenario (WA, TLE, CE, AC). |
+| POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and UTF-8 source up to 64 KiB. |
+| GET | `/matches/{id}/submissions/{ordinal}` | Author-only compiler feedback, total CPU microseconds and peak phase memory in bytes. |
 
 Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five seconds while waiting. After PAIRED, lobby polling stops and a room socket takes over. The server derives the guest and seat from the cookie and match membership.
+
+## Round lifecycle
+
+- PREPARING waits up to two minutes for the first editor. The other has ten seconds after the first READY. Duplicate READY messages are safe.
+- READY shares a database start timestamp and deadline. LIVE accepts one outstanding submission per player. Retries with the same request ID, language and source return the same ordinal.
+- SETTLING stops admission at the deadline or first accepted result. Earlier pending submissions still count. The smallest accepted server ordinal wins. FINISHED or VOID releases both seats in the same transaction.
+- [ProblemBank](src/main/java/dev/codefight/ProblemBank.java) deterministically generates ten cases from a server key, match ID and immutable problem revision. The database holds the manifest digest. The API compares each output record with the reference answer. The batch must exit successfully with exactly ten signed integer lines for acceptance. The cases, seed and oracle never enter the public [frame](src/main/java/dev/codefight/ArenaFrame.java).
+- [Rounds](src/main/java/dev/codefight/Rounds.java) locks the match for transitions. Replicas claim due timers using PostgreSQL row locks with SKIP LOCKED. After commit, [RoomTransport](src/main/java/dev/codefight/RoomTransport.java) advances the cached revision and publishes the public snapshot atomically through Redis. The browser discards older frames. Initial connection and four-second SYNC read PostgreSQL to cover missed Pub/Sub updates.
 
 ## Ownership and recovery
 
@@ -71,3 +102,11 @@ Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five
 - [Lobby](src/main/java/dev/codefight/Lobby.java) uses SQL inside Spring transactions for ordered guest row locks, invite redemption and seat writes. A [partial unique index](src/main/resources/db/migration/V1__lobby.sql) is the final guard against duplicate active seats.
 - [PairWorker](src/main/java/dev/codefight/PairWorker.java) consumes proposals from one stream group. A crash before acknowledgement leaves pending work for XAUTOCLAIM after 10 seconds. The proposal UUID is the database match ID. Reprocessing observes the original decision, including VOID. Redis clears the matching reservation and acknowledges the entry atomically after commit. PostgreSQL owns active seats from that point. There is no separate release outbox in this milestone.
 - Session lookups and private room readiness use PostgreSQL. Active matches survive a Redis reset. Lost waiting tickets require rejoining. Expired unused guests are removed and historic handles anonymized after a one-day grace period.
+
+## Deployment boundaries
+
+The local profile uses a loopback-only API, local credentials and an HTTP-compatible cookie. For deployment omit the local profile and supply DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT and ARENA_ORIGIN (the exact HTTPS origin without a trailing slash). Set ARENA_CASE_KEY to a high-entropy secret of at least 32 characters, identical on all replicas. Avoid rotation during live rounds. Enable WebSocket upgrades on /api/ws/. Configure Redis credentials and TLS using Spring Data Redis properties. Use dedicated persistent Redis with no eviction. Restrict access to backing services.
+
+Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON for escaped source on submission routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The current entry budget is 5 sessions per IP per 30 seconds, with a separate 5 admissions per guest per 30 seconds.
+
+Use independent high-entropy ARENA_SOURCE_KEY and ARENA_WORKER_TOKEN secrets outside the local profile. Keep /internal/judge/ private. Public rollout requires a dedicated hardened execution environment, isolation validation and load tests.

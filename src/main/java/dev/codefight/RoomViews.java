@@ -33,7 +33,7 @@ class RoomViews {
                 FROM arena_match m JOIN seat s ON s.match_id=m.id JOIN guest g ON g.id=s.guest_id
                 LEFT JOIN problem_revision p ON p.id=m.problem_id
                 LEFT JOIN LATERAL (
-                    SELECT ordinal,passed,status FROM mock_submission
+                    SELECT ordinal,passed,status FROM submission
                     WHERE match_id=s.match_id AND seat_no=s.seat_no ORDER BY ordinal DESC LIMIT 1
                 ) last_attempt ON true
                 WHERE m.id=? ORDER BY s.seat_no

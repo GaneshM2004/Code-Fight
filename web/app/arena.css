@@ -3,7 +3,7 @@
 .arena .brand { font-size:29px }
 .room-label,.connection,.leave { font-size:13px; color:#adaec1 }
 .room-label { margin-right:auto; font:12px var(--mono) }
-.connection,.leave,.pane-bar,.clock span,.demo-hint,.result { display:flex; align-items:center; gap:9px }
+.connection,.leave,.pane-bar,.clock span,.judge-hint,.result { display:flex; align-items:center; gap:9px }
 .connection:before { content:""; width:7px; height:7px; border-radius:50%; background:#ffc075 }
 .connection[data-online=true]:before { background:var(--green); box-shadow:0 0 10px #bcff4866 }
 .leave,.arena select { padding:8px 12px; border:1px solid #373846; font-weight:600; background:#1c1e29; border-radius:8px; color:#e9e9f6 }
@@ -49,13 +49,14 @@
 .code-host,.editor-loading,.countdown { position:absolute; inset:0 }
 .editor-loading,.countdown { display:grid; place-items:center; align-content:center; background:#0b0d16c9; backdrop-filter:blur(3px); color:#eeeefa; font-weight:600 }
 .countdown b { font:italic 800 94px/1 var(--display); color:var(--green) }
-.simulator { padding:16px 20px; border-top:1px solid #2b2d39; background:#161822 }
-.demo-hint { color:#c8a6ff; font-size:13px; margin-bottom:14px }
-.demo-hint span { color:#aeb1c1 }
+.judge-controls { padding:16px 20px; border-top:1px solid #2b2d39; background:#161822 }
+.judge-hint { color:#c8a6ff; font-size:13px }
+.diagnostic { font:12px/1.5 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; max-height:115px; color:#ffc08d; overflow:auto; margin:0 0 12px }
+.judge-hint span { color:#aeb1c1 }
 .controls { display:flex; justify-content:space-between; gap:10px }
-.simulate,.result button { padding:10px 22px; background:var(--green); color:#14180e; border-radius:8px; font-size:14px; font-weight:700 }
-.simulate:not(:disabled):hover,.result button:hover { background:#d0ff85 }
-.simulate:disabled { cursor:default }
+.submit-code,.result button { padding:10px 22px; background:var(--green); color:#14180e; border-radius:8px; font-size:14px; font-weight:700 }
+.submit-code:not(:disabled):hover,.result button:hover { background:#d0ff85 }
+.submit-code:disabled { cursor:default }
 .result { flex-direction:row; gap:16px; padding:16px 24px; margin-bottom:16px; background:linear-gradient(100deg,#282040,#13131e) }
 .result svg { color:#c5a1ff }
 .result p { margin:4px 0 0; font-size:13px }
@@ -64,7 +65,7 @@
   .portrait,.room-label { display:none }
   .connection { margin-left:auto }
   .arena header { gap:14px }
-  .demo-hint { flex-wrap:wrap; gap:5px }
+  .judge-hint { flex-wrap:wrap; gap:5px }
   .workspace { gap:12px; grid-template-columns:minmax(275px,38fr) minmax(0,62fr) }
   .scoreboard { grid-template-columns:1fr 110px 1fr }
 }
@@ -86,8 +87,8 @@
   .statement p { font-size:14px }
   .pane-bar { padding:0 14px; height:45px }
   .editor-wrap { min-height:390px }
-  .simulator { padding:12px }
-  .controls select,.simulate { font-size:12px; padding:10px }
+  .judge-controls { padding:12px }
+  .controls select,.submit-code { font-size:12px; padding:10px }
   .result { flex-wrap:wrap; padding:16px }
   .result button { margin:0; width:100% }
   .result svg { display:none }

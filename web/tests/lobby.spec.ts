@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// Insert a complete document. Synthesizing a sequence of Enter keys adds editor indentation.
+async function replaceCode(page:Page, source:string) {
+  await page.evaluate(text => window.CodeFightMonaco!.editor.getModels()[0].setValue(text),source);
+}
+
 async function enter(page: Page, name: string, url = "/") {
   await page.goto(url);
   await expect(page.getByRole("status")).toHaveText("Lobby online");
@@ -53,7 +58,7 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   await rival.close();
 });
 
-test("live progress, private drafts, reconnection and a simulated win", async ({page,browser}) => {
+test("live progress, private drafts, reconnection and a real Python solve", async ({page,browser}) => {
   test.setTimeout(50000);
   const rival = await browser.newPage();
   // Drop one verdict before the app receives it. The next SYNC must repair the gap.
@@ -83,23 +88,46 @@ test("live progress, private drafts, reconnection and a simulated win", async ({
     await expect(p.locator(".clock")).toHaveAttribute("data-phase","READY");
   }
   console.log("Both editors ready after %d ms",Date.now()-start);
-  await expect(page.getByText("Simulate",{exact:true})).toBeEnabled({timeout:7000});
+  await expect(page.getByText("Submit code",{exact:true})).toBeEnabled({timeout:7000});
   await page.getByLabel("Language").selectOption("python3");
   await page.locator(".monaco-editor .view-lines").first().click();
   await page.keyboard.press("Control+a");
-  await page.keyboard.insertText("private_code_marker");
-  await page.getByRole("button",{name:"Simulate"}).click();
+  const peak = await page.locator(".statement h1").innerText() === "Peak Window";
+  const oracle = peak ? "max(sum(a[i:i+k]) for i in range(n-k+1))" : "sum(a[i]+a[j]==k for i in range(n) for j in range(i))";
+  await replaceCode(page,`# private_code_marker
+import time
+for i in range(int(input())):
+    n,k=map(int,input().split())
+    a=list(map(int,input().split()))
+    print(${oracle} if i == 0 else -999999999999999, flush=True)
+    time.sleep(0.08)
+`);
+  await page.getByRole("button",{name:"Submit code"}).click();
   await expect(rival.locator(".score.right")).toContainText("Wrong answer",{timeout:8500});
   expect(await rival.evaluate(() => sessionStorage.getItem("dropped"))).toBe("1");
-  await expect(rival.locator(".score.right")).toContainText("6/10");
+  await expect(rival.locator(".score.right")).toContainText("1/10");
   await page.reload();
   await expect(page.locator(".view-lines").first()).toContainText("private_code_marker");
-  await expect(page.locator(".score.left")).toContainText("6/10");
-  await page.getByLabel("Simulated verdict").selectOption("AC");
-  await page.getByRole("button",{name:"Simulate"}).click();
+  await expect(page.locator(".score.left")).toContainText("1/10");
+  await page.getByLabel("Language").selectOption("cpp20");
+  await page.locator(".monaco-editor .view-lines").first().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("#error secret_compile_detail");
+  await page.getByRole("button",{name:"Submit code"}).click();
+  await expect(page.locator(".diagnostic")).toContainText("secret_compile_detail",{timeout:10000});
+  await expect(rival.locator(".score.right")).toContainText("Compilation error");
+  await page.getByLabel("Language").selectOption("python3");
+  await page.locator(".monaco-editor .view-lines").first().click();
+  await page.keyboard.press("Control+a");
+  await replaceCode(page,`for _ in range(int(input())):
+    n,k=map(int,input().split())
+    a=list(map(int,input().split()))
+    print(${oracle})
+`);
+  await page.getByRole("button",{name:"Submit code"}).click();
   await expect(rival.getByText("Rival wins")).toBeVisible();
   await expect(page.getByText("You win!")).toBeVisible();
-  expect(frames.join(" ")).not.toMatch(/private_code_marker|scenario|language|digest|answerKey|generator|source|seed/i);
-  expect(frames.some(raw => raw.includes("RUNNING") && raw.includes('"passed":2'))).toBeTruthy();
+  expect(frames.join(" ")).not.toMatch(/private_code_marker|secret_compile_detail|scenario|language|digest|answerKey|generator|source|seed/i);
+  expect(frames.some(raw => raw.includes("RUNNING") && raw.includes('"passed":1'))).toBeTruthy();
   await rival.close();
 });

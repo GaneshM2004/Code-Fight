@@ -1,6 +1,7 @@
 spring.datasource.password: ${DB_PASSWORD:codefight_local}
 server.address: 127.0.0.1
 arena:
+  source-key: ${ARENA_SOURCE_KEY:local-only-source-key-override-outside-dev}
   case-key: ${ARENA_CASE_KEY:local-only-mock-judge-case-key-change-me}
   origin: ${ARENA_ORIGIN:http://localhost:3000}
   secure-cookie: false

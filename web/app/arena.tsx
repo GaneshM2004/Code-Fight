@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Braces, Clock3, CodeXml, Flag, FlaskConical, LogOut, Play, Swords, Trophy } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Play, Swords, Trophy } from "lucide-react";
 import { Editor, languages, type Language } from "./editor";
 import { Fighter } from "./scenery";
 import { useRoom, type Room, type Player } from "./use-room";
 import "./arena.css";
 
 const verdicts: Record<string,string> = {
-  RUNNING:"Judging…", CE:"Compilation error", AC:"Accepted", WA:"Wrong answer",
+  ERROR:"Judge error", MLE:"Memory limit exceeded", RE:"Runtime error", OLE:"Output limit exceeded", RUNNING:"Judging…", CE:"Compilation error", AC:"Accepted", WA:"Wrong answer",
   TLE:"Time limit exceeded", CANCELED:"Canceled",
 };
 
@@ -40,7 +40,10 @@ type Props = {
 export function Arena({room, handle, exit, post, submit}:Props) {
   const {frame,now,connected,onReady} = useRoom(room.id);
   const [language, setLanguage] = useState<Language>("cpp20");
-  const [scenario, setScenario] = useState("WA");
+  const code = useRef("");
+  const onChange = useCallback((source:string) => { code.current = source; }, []);
+  const retry = useRef<{source:string; language:Language; requestId:string} | null>(null);
+  const [diagnostic, setDiagnostic] = useState("");
   const [sending,setSending] = useState(false);
   const [error,setError] = useState("");
   const confirm = useRef<HTMLDialogElement>(null);
@@ -56,6 +59,7 @@ export function Arena({room, handle, exit, post, submit}:Props) {
   const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? "Draw" :
     frame.winner === room.seat ? "You win!" : "Rival wins";
   const reason:Record<string,string> = {
+    JUDGE_ERROR:"The judge was unavailable. No win was awarded.",
     FORFEIT:"A player left the duel.", TIME:"Time expired without a solve.", LEFT:"A player left before the start.",
     SOLVED:"First accepted submission in server order.", NOT_READY:"Both editors did not connect in time.",
   };
@@ -66,12 +70,35 @@ export function Arena({room, handle, exit, post, submit}:Props) {
   }, [room.id]);
   useEffect(() => { if (ended) confirm.current?.close(); }, [ended]);
 
-  async function simulate() {
+  useEffect(() => {
+    setDiagnostic("");
+    if (player?.status !== "CE" || !player.ordinal) return;
+    const abort = new AbortController();
+    fetch("/api/" + prefix + "/submissions/" + player.ordinal,
+      {signal:abort.signal,cache:"no-store"}).then(async response => {
+      if (!response.ok) return;
+      const details = await response.json();
+      if (!abort.signal.aborted) setDiagnostic(details.diagnostic || "Check your program syntax.");
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [prefix, player?.status, player?.ordinal]);
+
+  async function judge() {
+    const source = code.current;
+    if (!source.trim()) {setError("Write a solution first."); return;}
+    if (new TextEncoder().encode(source).length > 65536) {setError("Maximum source size is 64 KiB."); return;}
     setSending(true);
     setError("");
-    try { await submit(prefix + "/submissions", {language,scenario,requestId:crypto.randomUUID()}); }
-    catch (e) { setError((e as Error).message); }
-    finally { setSending(false); }
+    const previous = retry.current;
+    const body = previous && source === previous.source && language === previous.language
+      ? previous : {source,language,requestId:crypto.randomUUID()};
+    retry.current = body;
+    try {
+      await submit(prefix + "/submissions", body);
+      retry.current = null;
+    } catch (e) {
+      setError((e as Error).message);
+    } finally { setSending(false); }
   }
 
   async function leave() {
@@ -102,7 +129,7 @@ export function Arena({room, handle, exit, post, submit}:Props) {
       </div>
       {ended && <section className="result" role="status">
         <Trophy/><div><h2>{headline}</h2>
-          <p>{reason[frame?.reason ?? ""]} Simulated results only.</p></div>
+          <p>{reason[frame?.reason ?? ""]}</p></div>
         <button onClick={exit}>Back to lobby</button>
       </section>}
       <div className="workspace">
@@ -131,21 +158,15 @@ export function Arena({room, handle, exit, post, submit}:Props) {
             </select>
           </div>
           <div className="editor-wrap">
-            <Editor room={room.id} language={language} locked={!live || seconds===0} onReady={onReady}/>
+            <Editor room={room.id} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
             {phase==="READY" && <div className="countdown" aria-live="polite">Round starts in <b>{countdown}</b></div>}
           </div>
-          <div className="simulator">
-            <div className="demo-hint"><FlaskConical size={16}/><strong>Mock judge</strong>
-              <span>Simulated verdicts only. Your code stays in this tab.</span></div>
+          <div className="judge-controls">
+            {diagnostic && <pre className="diagnostic">{diagnostic}</pre>}
             <div className="controls">
-              <select value={scenario} aria-label="Simulated verdict" onChange={e=>setScenario(e.target.value)}>
-                <option value="WA">Wrong answer · 6/10</option>
-                <option value="TLE">Time limit exceeded</option>
-                <option value="CE">Compilation error</option>
-                <option value="AC">Accepted · 10/10</option>
-              </select>
-              <button className="simulate" disabled={!live || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={simulate}>
-                <Play size={15} fill="currentColor"/>{player?.status==="RUNNING" ? "Judging…" : "Simulate"}
+              <div className="judge-hint"><ShieldCheck size={17}/><strong>10 hidden tests</strong></div>
+              <button className="submit-code" disabled={!live || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={judge}>
+                <Play size={15} fill="currentColor"/>{player?.status==="RUNNING" ? "Judging…" : "Submit code"}
               </button>
             </div>
             {error && <p role="alert">{error}</p>}

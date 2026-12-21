@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -20,7 +21,13 @@ class Rounds {
     private final RoomViews views;
     private final ApplicationEventPublisher events;
 
-    Rounds(JdbcTemplate db, ProblemBank problems, RoomViews views, ApplicationEventPublisher events) {
+    private final SourceVault vault;
+    private final JudgeQueue queue;
+
+    Rounds(JdbcTemplate db, ProblemBank problems, RoomViews views, ApplicationEventPublisher events,
+           SourceVault vault, JudgeQueue queue) {
+        this.vault = vault;
+        this.queue = queue;
         this.db = db;
         this.problems = problems;
         this.views = views;
@@ -91,14 +98,17 @@ class Rounds {
         changed(id);
     }
 
-    Receipt submit(UUID id, UUID guest, MockJudge.Request request) {
+    Receipt submit(UUID id, UUID guest, Judge.Request request) {
+        byte[] source = request.source().getBytes(StandardCharsets.UTF_8);
+        if (source.length > 65536) throw new LobbyFailure(PAYLOAD_TOO_LARGE, "Maximum source size is 64 KiB");
         var room = lock(id);
         int number = seat(id, guest);
+        byte[] digest = Tokens.digest(request.source());
         var previous = db.query("""
-                SELECT ordinal,language,scenario FROM mock_submission
+                SELECT ordinal,language,digest FROM submission
                 WHERE match_id=? AND seat_no=? AND request_id=?
                 """, (rs, i) -> {
-            if (!request.language().name().equals(rs.getString(2)) || !request.scenario().name().equals(rs.getString(3)))
+            if (!request.language().name().equals(rs.getString(2)) || !Arrays.equals(digest, rs.getBytes(3)))
                 throw new LobbyFailure(CONFLICT, "Request ID already used for another submission");
             return new Receipt(rs.getLong(1));
         }, id, number, request.requestId());
@@ -107,46 +117,109 @@ class Rounds {
         if (!room.phase.equals("LIVE") || now.before(room.starts) || !now.before(room.deadline))
             throw new LobbyFailure(CONFLICT, "Round is not accepting submissions");
         if (Boolean.TRUE.equals(db.queryForObject("""
-                SELECT EXISTS(SELECT FROM mock_submission WHERE match_id=? AND seat_no=? AND status='RUNNING')
+                SELECT EXISTS(SELECT FROM submission WHERE match_id=? AND seat_no=? AND status='RUNNING')
                 """, Boolean.class, id, number))) throw new LobbyFailure(CONFLICT, "Submission still running");
-
-        var manifest = cases(id, room.problem);
-        if (!Arrays.equals(room.digest, manifest.digest()))
-            throw new LobbyFailure(SERVICE_UNAVAILABLE, "Case configuration changed");
-        int target = MockJudge.evaluate(request.scenario(), manifest);
+        if (!queue.available()) throw new LobbyFailure(SERVICE_UNAVAILABLE, "Judge unavailable or busy. Try again shortly.");
         long ordinal = db.queryForObject("""
-                UPDATE arena_match SET next_ordinal=next_ordinal+1, wake_at=clock_timestamp()
+                UPDATE arena_match SET next_ordinal=next_ordinal+1,wake_at=clock_timestamp()
                 WHERE id=? RETURNING next_ordinal-1
                 """, Long.class, id);
+        UUID job = UUID.randomUUID();
         db.update("""
-                INSERT INTO mock_submission(match_id,ordinal,seat_no,request_id,language,scenario,target_passes,
-                    received_at,status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')
-                """, id, ordinal, number, request.requestId(), request.language().name(),
-                request.scenario().name(), target, now);
+                INSERT INTO submission(id,match_id,ordinal,seat_no,request_id,language,digest,source_enc,
+                    received_at,status) VALUES (?,?,?,?,?,?,?,?,?,'RUNNING')
+                """, job,id,ordinal,number,request.requestId(),request.language().name(),digest,
+                vault.seal(job, source),now);
+        db.update("INSERT INTO judge_outbox(job_id) VALUES (?)",job);
         changed(id);
         return new Receipt(ordinal);
     }
 
-    private record Attempt(long ordinal, MockJudge.Language language, MockJudge.Scenario scenario,
-                           int target, long received, int passed) {}
+    record Feedback(String diagnostic, Long cpuMicros, Long peakBytes) {}
 
-    private boolean advance(UUID id, Timestamp now) {
-        var running = db.query("""
-                SELECT ordinal,language,scenario,target_passes,received_at,passed
-                FROM mock_submission WHERE match_id=? AND status='RUNNING'
-                """, (rs, i) -> new Attempt(rs.getLong(1), MockJudge.Language.valueOf(rs.getString(2)),
-                MockJudge.Scenario.valueOf(rs.getString(3)), rs.getInt(4), rs.getTimestamp(5).getTime(),
-                rs.getInt(6)), id);
-        boolean dirty = false;
-        for (var attempt : running) {
-            var result = MockJudge.advance(attempt.language, attempt.scenario, attempt.target,
-                    Math.max(0, now.getTime() - attempt.received));
-            if (attempt.passed == result.passed() && result.status().equals("RUNNING")) continue;
-            db.update("UPDATE mock_submission SET passed=?,status=? WHERE match_id=? AND ordinal=?",
-                    result.passed(), result.status(), id, attempt.ordinal);
-            dirty = true;
+    @Transactional(readOnly=true)
+    Feedback feedback(UUID match, UUID guest, long ordinal) {
+        var rows = db.query("""
+                SELECT diagnostic,cpu_us,peak_bytes FROM submission
+                WHERE match_id=? AND seat_no=? AND ordinal=?
+                """, (rs,i) -> new Feedback(rs.getString(1),rs.getObject(2,Long.class),
+                rs.getObject(3,Long.class)), match, seat(match,guest), ordinal);
+        if (rows.isEmpty()) throw missing();
+        return rows.getFirst();
+    }
+
+    private UUID roomOf(UUID job) {
+        return db.queryForList("SELECT match_id FROM submission WHERE id=?",UUID.class,job)
+                .stream().findFirst().orElse(null);
+    }
+
+    Judge.Task claim(JudgeQueue.Delivery delivery) {
+        UUID job = delivery.job();
+        UUID id = roomOf(job);
+        if (id == null) return null;
+        Round room = lock(id);
+        if (room.terminal()) return null;
+        UUID lease = UUID.randomUUID();
+        var rows = db.query("""
+                UPDATE submission SET attempt=attempt+1,lease=?,lease_until=clock_timestamp()+interval '42 seconds'
+                WHERE id=? AND status='RUNNING' AND attempt<2
+                AND (lease IS NULL OR lease_until<=clock_timestamp())
+                RETURNING language,source_enc
+                """, (rs,i) -> new Judge.Task(job,lease,delivery.entry(),Judge.Language.valueOf(rs.getString(1)),
+                vault.open(job,rs.getBytes(2)),""),lease,job);
+        if (rows.isEmpty()) return null;
+        var manifest = cases(id, room.problem);
+        if (!Arrays.equals(room.digest,manifest.digest())) {
+            end(id,null,"JUDGE_ERROR",true);
+            return null;
         }
-        return dirty;
+        var row = rows.getFirst();
+        return new Judge.Task(job,lease,delivery.entry(),row.language(),row.source(),Judge.stdin(manifest));
+    }
+
+    // Lock the same parent row as admission, deadline and forfeit before touching the attempt.
+    boolean report(Judge.Report report) {
+        UUID job = report.id();
+        UUID id = roomOf(job);
+        if (id == null) return false;
+        Round room = lock(id);
+        if (room.terminal()) return false;
+        var leases = db.queryForList("""
+                SELECT attempt FROM submission WHERE id=? AND lease=? AND status='RUNNING'
+                    AND lease_until>clock_timestamp()
+                """,Integer.class,job,report.lease());
+        if (leases.isEmpty()) return false;
+        var result = report.result();
+        if (result.status() == Judge.Signal.ERROR) {
+            if (leases.getFirst() >= 2) {
+                end(id,null,"JUDGE_ERROR",true);
+            } else {
+                db.update("UPDATE submission SET lease=NULL,lease_until=NULL WHERE id=?",job);
+                db.update("UPDATE judge_outbox SET due_at=now() WHERE job_id=?",job);
+            }
+            return true;
+        }
+        var manifest = cases(id, room.problem);
+        if (!Arrays.equals(room.digest,manifest.digest())) {
+            end(id,null,"JUDGE_ERROR",true);
+            return false;
+        }
+        var score = Judge.compare(manifest,result);
+        if (result.status() == Judge.Signal.PROGRESS) {
+            if (db.update("UPDATE submission SET passed=? WHERE id=? AND passed<?",
+                    score.passed(),job,score.passed()) > 0) changed(id);
+            return true;
+        }
+        String diagnostic = result.status() == Judge.Signal.CE
+                ? result.diagnostic().replaceAll("[\\p{Cntrl}&&[^\\n\\t]]","") : null;
+        db.update("""
+                UPDATE submission SET status=?,passed=GREATEST(passed,?),diagnostic=?,cpu_us=?,peak_bytes=?,
+                    images=?,source_enc=NULL,lease=NULL,lease_until=NULL,finished_at=clock_timestamp()
+                WHERE id=?
+                """, score.status(),score.passed(),diagnostic,result.cpu(),result.peak(),report.image(),job);
+        db.update("DELETE FROM judge_outbox WHERE job_id=?",job);
+        settle(id,room,clock(),true);
+        return true;
     }
 
     void tick(UUID id) {
@@ -160,10 +233,20 @@ class Rounds {
         }
         if (now.before(room.starts)) return;
 
-        boolean dirty = advance(id, now);
+        if (Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT FROM submission WHERE match_id=? AND status='RUNNING'
+                  AND received_at<clock_timestamp()-interval '95 seconds')
+                """, Boolean.class,id))) {
+            end(id,null,"JUDGE_ERROR",true);
+            return;
+        }
+        settle(id,room,now,false);
+    }
+
+    private void settle(UUID id, Round room, Timestamp now, boolean dirty) {
         // The earliest still viable ordinal must resolve before any later AC can win.
         List<Integer> contenders = db.queryForList("""
-                SELECT CASE WHEN status='AC' THEN seat_no ELSE 0 END FROM mock_submission
+                SELECT CASE WHEN status='AC' THEN seat_no ELSE 0 END FROM submission
                 WHERE match_id=? AND status IN ('AC','RUNNING') ORDER BY ordinal
                 """, Integer.class, id);
         boolean accepted = contenders.stream().anyMatch(n -> n > 0);
@@ -175,7 +258,7 @@ class Rounds {
             String phase = accepted || !now.before(room.deadline) ? "SETTLING" : "LIVE";
             db.update("""
                     UPDATE arena_match SET phase=?,wake_at=CASE WHEN ? THEN deadline
-                    ELSE clock_timestamp()+interval '200 milliseconds' END WHERE id=?
+                    ELSE clock_timestamp()+interval '1 second' END WHERE id=?
                     """, phase, contenders.isEmpty(), id);
             if (dirty || !room.phase.equals(phase)) changed(id);
         }
@@ -195,7 +278,11 @@ class Rounds {
         db.update("""
                 UPDATE arena_match SET phase=?,ended_at=clock_timestamp(),winner=?,reason=?,wake_at=NULL WHERE id=?
                 """, cancel ? "VOID" : "FINISHED", winner, reason, id);
-        db.update("UPDATE mock_submission SET status='CANCELED' WHERE match_id=? AND status='RUNNING'", id);
+        db.update("DELETE FROM judge_outbox WHERE job_id IN (SELECT id FROM submission WHERE match_id=?)",id);
+        db.update("""
+                UPDATE submission SET status=?,source_enc=NULL,lease=NULL,lease_until=NULL,finished_at=clock_timestamp()
+                WHERE match_id=? AND status='RUNNING'
+                """, "JUDGE_ERROR".equals(reason) ? "ERROR" : "CANCELED",id);
         db.update("UPDATE seat SET released_at=clock_timestamp() WHERE match_id=?", id);
         changed(id);
     }

@@ -15,10 +15,12 @@ import java.io.IOException;
 class ApiGuard extends OncePerRequestFilter {
     private final String origin;
     private final RateLimiter limiter;
+    private final WorkerKey worker;
 
-    ApiGuard(@Value("${arena.origin}") String origin, RateLimiter limiter) {
+    ApiGuard(@Value("${arena.origin}") String origin, RateLimiter limiter, WorkerKey worker) {
         this.origin = origin;
         this.limiter = limiter;
+        this.worker = worker;
     }
 
     @Override
@@ -31,12 +33,27 @@ class ApiGuard extends OncePerRequestFilter {
             chain.doFilter(req, res);
             return;
         }
+        if (req.getRequestURI().startsWith("/internal/judge/")) {
+            if (!req.getMethod().equals("POST") || req.getHeader("Origin") != null
+                    || !worker.valid(req.getHeader("Authorization"))) {
+                res.sendError(403);
+                return;
+            }
+            if (req.getContentLengthLong() < 0 || req.getContentLengthLong() > 400000) {
+                res.sendError(413);
+                return;
+            }
+            req.setAttribute("workerAuthenticated", true);
+            chain.doFilter(req,res);
+            return;
+        }
         boolean write = !req.getMethod().equals("GET") && !req.getMethod().equals("HEAD");
         if (write && (!origin.equals(req.getHeader("Origin")) || !"1".equals(req.getHeader("X-Code-Fight")))) {
             res.sendError(403);
             return;
         }
-        if (req.getContentLengthLong() > 2048 || req.getHeader("Transfer-Encoding") != null) {
+        int max = req.getRequestURI().endsWith("/submissions") ? 400000 : 2048;
+        if (req.getContentLengthLong() > max || req.getHeader("Transfer-Encoding") != null) {
             res.sendError(413);
             return;
         }
