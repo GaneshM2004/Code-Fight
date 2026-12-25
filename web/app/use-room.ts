@@ -6,7 +6,7 @@ type Frame = {
   id:string; revision:number; serverTime:number;
   phase:"PREPARING"|"READY"|"LIVE"|"SETTLING"|"FINISHED"|"VOID";
   startsAt?:number; deadline?:number; winner?:number; reason?:string;
-  problem?:{title:string;statement:string;constraints:string;input:string;output:string};
+  problem?:{difficulty:string;title:string;statement:string;constraints:string;input:string;output:string};
   players:Player[]; total:number;
 };
 

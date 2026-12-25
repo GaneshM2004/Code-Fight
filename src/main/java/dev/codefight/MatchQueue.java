@@ -15,8 +15,12 @@ class MatchQueue {
     private static final String EXPIRY = "mm:{in}:expiry";
     private static final String STREAM = "mm:{in}:pairs";
     private static final String GROUP = "seats";
-    private static final List<String> QUEUE_KEYS = List.of(FIFO, STATE, EXPIRY, "mm:{in}:seq");
-    private static final List<String> PAIR_KEYS = List.of(FIFO, STATE, EXPIRY, STREAM);
+    private static final List<String> QUEUE_KEYS = keys("mm:{in}:seq");
+    private static final List<String> PAIR_KEYS = keys(STREAM);
+
+    private static List<String> keys(String fourth) {
+        return List.of(FIFO, STATE, EXPIRY, fourth, FIFO+":easy", FIFO+":medium", FIFO+":hard");
+    }
     private static final DefaultRedisScript<String> QUEUE = script("queue", String.class);
     private static final DefaultRedisScript<String> PAIR = script("pair", String.class);
     private static final DefaultRedisScript<Long> ACK = script("ack", Long.class);
@@ -38,8 +42,12 @@ class MatchQueue {
     enum Action { JOIN, BEAT, CANCEL, STATUS }
 
     String apply(Action action, UUID guest, UUID ticket) {
+        return apply(action,guest,ticket,Difficulty.ANY);
+    }
+
+    String apply(Action action, UUID guest, UUID ticket, Difficulty difficulty) {
         return redis.execute(QUEUE, QUEUE_KEYS, action.name(), guest.toString(),
-                ticket == null ? "" : ticket.toString());
+                ticket == null ? "" : ticket.toString(), difficulty.name());
     }
 
     String status(UUID guest) {
@@ -52,11 +60,11 @@ class MatchQueue {
         }
     }
 
-    record Proposal(String entry, UUID id, UUID first, UUID second) {
+    record Proposal(String entry, UUID id, UUID first, UUID second, Difficulty difficulty) {
         static Proposal parse(String encoded) {
             String[] fields = encoded.split("[|]");
             return new Proposal(fields[0], UUID.fromString(fields[1]),
-                    UUID.fromString(fields[2]), UUID.fromString(fields[3]));
+                    UUID.fromString(fields[2]), UUID.fromString(fields[3]), Difficulty.valueOf(fields[4]));
         }
     }
 

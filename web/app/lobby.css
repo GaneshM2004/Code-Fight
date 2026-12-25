@@ -38,6 +38,18 @@ label { display:block; text-align:left; font-weight:600; font-size:14px; margin:
 .field input::placeholder { color:#818395 }
 .field button { min-width:32px; height:38px }
 .action { width:100%; height:52px; font-weight:700; background:#20212c; border-radius:10px; border:1px solid #383a48; margin-top:12px }
+.tiers { border:0; padding:0; margin:0; min-width:0 }
+.tiers legend { width:100%; text-align:left; font-size:14px; font-weight:600; padding:0 0 8px }
+.tiers legend span { float:right; color:#a7a8ba; font-size:12px }
+.tiers div { display:grid; grid-template-columns:repeat(4,1fr); background:#0b0c12; padding:4px; border:1px solid #373844; border-radius:10px }
+.tiers button { font-size:13px; font-weight:600; border-radius:7px; height:36px; padding:0; color:#c9cada }
+.tiers button:hover { background:#232633 }
+.tiers button[aria-pressed=true] { color:var(--green); background:#23301e; box-shadow:inset 0 0 0 1px #b5ff4966 }
+.private-actions { display:flex; gap:8px }
+.private-actions .action { margin:0; flex:1; font-size:14px }
+.private-actions select { font:600 13px "Space Grotesk Variable",sans-serif; padding:0 6px; color:white; background:#20212c; border:1px solid #383a48; border-radius:10px; cursor:pointer }
+.panel .round-settings { color:var(--green); font:600 14px var(--mono); margin:12px 0 }
+@media(max-width:360px) { .private-actions svg { display:none } .private-actions .action { font-size:12px } }
 .action.primary { background:var(--green); color:#111806; border:none; box-shadow:0 3px #71ae21; margin-bottom:16px }
 .action:not(:disabled):hover { background:#292b3a; transform:translateY(-1px) }
 .primary:not(:disabled):hover { background:#caff7d }
@@ -89,7 +101,7 @@ p { color:#c1c3d2; font-size:15px; line-height:1.55 }
   .brand svg { width:25px }
   .help { font-size:13px; gap:6px }
   main { padding:clamp(136px,30vw,184px) 16px 18px; min-height:auto; align-content:center }
-  .fighter { bottom:calc(50% + 122px); left:calc(50% - min(43vw,224px)); width:min(38vw,176px) }
+  .fighter { bottom:calc(50% + 155px); left:calc(50% - min(43vw,224px)); width:min(38vw,176px) }
   .fighter.right { right:calc(50% - min(43vw,224px)) }
   .skyline { bottom:50%; height:44% }
   .floor { top:50% }

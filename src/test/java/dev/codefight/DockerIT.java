@@ -33,6 +33,38 @@ class DockerIT {
         return result;
     }
 
+    @Test void sharedStartersHandleGeneratedWindowBatch() throws Exception {
+        var batch=new ProblemBank("a fixed local key for sandbox tests")
+                .generate(new java.util.UUID(12,34),"peak-v2",ProblemBank.Generator.WINDOW);
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        try (var input=getClass().getResourceAsStream("/starters.json")) {
+            var starters=mapper.readTree(input);
+            for (var language:Language.values()) {
+                String starter=starters.get(language.name()).textValue();
+                String loop="""
+                        long long best = -10000000000000LL, sum = 0;
+                        for (int i = 0; i < n; i++) {
+                            sum += a[i];
+                            if (i >= k) sum -= a[i-k];
+                            if (i >= k-1 && sum > best) best = sum;
+                        }
+                        return best;
+                        """;
+                String code=switch (language) {
+                    case python3, pypy3 -> starter.replace("return 0",
+                            "return max(sum(a[i:i+k]) for i in range(len(a)-k+1))");
+                    case java21 -> starter.replace("return 0L;",loop.replace("long long","long")
+                            .replace("LL","L").replace("i < n","i < a.length"));
+                    case cpp20 -> starter.replace("return 0;", "int n = a.size();\n"+loop);
+                    case c -> starter.replaceFirst("return 0;",loop);
+                };
+                var result=pool.execute(language,code.getBytes(StandardCharsets.UTF_8),stdin(batch),ignored->{});
+                assertThat(compare(batch,result)).as("%s %s",language,result.diagnostic())
+                        .isEqualTo(new Score(10,"AC"));
+            }
+        }
+    }
+
     @Test void nativeC() throws Exception {
         run(Language.c,"#include <stdio.h>\nint main(){int x;scanf(\"%d\",&x);printf(\"%d\\n\",x);}",Signal.OUTPUT);
     }

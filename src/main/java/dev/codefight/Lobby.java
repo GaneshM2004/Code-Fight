@@ -16,7 +16,8 @@ class Lobby {
     enum State { IDLE, QUEUED, PAIRING, HOSTING, PAIRED }
 
     record Room(UUID id, String mode, int seat, String opponent) {}
-    record View(String handle, State state, UUID ticket, UUID inviteId, Room match) {}
+    record View(String handle, State state, UUID ticket, UUID inviteId, Room match, Settings settings) {}
+    record Settings(Difficulty difficulty, int minutes) {}
     record Link(UUID inviteId, String fragment) {}
 
     private final JdbcTemplate db;
@@ -42,16 +43,18 @@ class Lobby {
                 WHERE s.guest_id=? AND s.released_at IS NULL
                 """, (rs, i) -> new Room(rs.getObject(1, UUID.class), rs.getString(2),
                 rs.getInt(3), rs.getString(4)), guest.id());
-        if (!rooms.isEmpty()) return new View(guest.handle(), State.PAIRED, null, null, rooms.getFirst());
-        if (state.startsWith("P:")) return new View(guest.handle(), State.PAIRING, null, null, null);
+        if (!rooms.isEmpty()) return new View(guest.handle(), State.PAIRED, null, null, rooms.getFirst(), null);
+        if (state.startsWith("P:")) return new View(guest.handle(), State.PAIRING, null, null, null, null);
         if (state.startsWith("Q:")) {
-            return new View(guest.handle(), State.QUEUED, UUID.fromString(state.substring(2)), null, null);
+            var parts = state.split(":");
+            Difficulty tier = parts.length == 3 ? Difficulty.valueOf(parts[2]) : Difficulty.ANY;
+            return new View(guest.handle(), State.QUEUED, UUID.fromString(parts[1]), null, null, new Settings(tier,10));
         }
-        var invites = db.queryForList("""
-                SELECT id FROM invite WHERE host=? AND closed_at IS NULL AND expires_at>clock_timestamp()
-                """, UUID.class, guest.id());
-        return invites.isEmpty() ? new View(guest.handle(), State.IDLE, null, null, null)
-                : new View(guest.handle(), State.HOSTING, null, invites.getFirst(), null);
+        var invites = db.query("""
+                SELECT id,difficulty,minutes FROM invite WHERE host=? AND closed_at IS NULL AND expires_at>clock_timestamp()
+                """, (rs,i) -> new View(guest.handle(), State.HOSTING, null, rs.getObject(1,UUID.class),
+                        null, new Settings(Difficulty.valueOf(rs.getString(2)),rs.getInt(3))),guest.id());
+        return invites.isEmpty() ? new View(guest.handle(), State.IDLE, null, null, null, null) : invites.getFirst();
     }
 
     // All paths that create seats or change modes acquire the same locks in UUID order.
@@ -79,9 +82,11 @@ class Lobby {
         if (seated(id) || hosts(id)) throw LobbyFailure.busy();
     }
 
-    void join(UUID guest) {
+    void join(UUID guest) { join(guest,Difficulty.ANY); }
+
+    void join(UUID guest, Difficulty difficulty) {
         requireFree(guest);
-        queue.apply(Action.JOIN, guest, UUID.randomUUID());
+        queue.apply(Action.JOIN, guest, UUID.randomUUID(), difficulty);
         queue.pair(1);
     }
 
@@ -105,24 +110,27 @@ class Lobby {
                     """, p.id());
             return;
         }
-        seat(p.id(), "RANDOM", p.first(), p.second());
+        seat(p.id(), "RANDOM", p.first(), p.second(),new Settings(p.difficulty(),10));
     }
 
-    private void seat(UUID id, String mode, UUID a, UUID b) {
-        db.update("INSERT INTO arena_match(id,mode,phase) VALUES (?,?,'PREPARING')", id, mode);
+    private void seat(UUID id, String mode, UUID a, UUID b, Settings settings) {
+        db.update("INSERT INTO arena_match(id,mode,phase,difficulty,minutes) VALUES (?,?,'PREPARING',?,?)",
+                id, mode, settings.difficulty().name(), settings.minutes());
         db.update("INSERT INTO seat(match_id,seat_no,guest_id) VALUES (?,1,?),(?,2,?)", id, a, id, b);
     }
 
-    Link host(UUID guest) {
+    Link host(UUID guest) { return host(guest,new Settings(Difficulty.ANY,10)); }
+
+    Link host(UUID guest, Settings settings) {
         requireFree(guest);
         if (!"IDLE".equals(queue.status(guest))) throw LobbyFailure.busy();
         db.update("UPDATE invite SET closed_at=clock_timestamp() WHERE host=? AND closed_at IS NULL", guest);
         String token = Tokens.issue();
         UUID id = UUID.randomUUID();
         db.update("""
-                INSERT INTO invite(id,token_digest,host,expires_at,ready_until)
-                VALUES (?,?,?,clock_timestamp()+interval '10 minutes',clock_timestamp()+interval '15 seconds')
-                """, id, Tokens.digest(token), guest);
+                INSERT INTO invite(id,token_digest,host,expires_at,ready_until,difficulty,minutes)
+                VALUES (?,?,?,clock_timestamp()+interval '10 minutes',clock_timestamp()+interval '15 seconds',?,?)
+                """, id, Tokens.digest(token), guest, settings.difficulty().name(),settings.minutes());
         return new Link(id, "#invite=" + token);
     }
 
@@ -138,6 +146,15 @@ class Lobby {
                     WHERE host=? AND id=? AND closed_at IS NULL AND expires_at>clock_timestamp()
                     """, guest, invite);
         }
+    }
+
+    @Transactional(readOnly=true)
+    Settings preview(String token) {
+        return db.query("""
+                SELECT difficulty,minutes FROM invite WHERE token_digest=? AND closed_at IS NULL
+                AND expires_at>clock_timestamp() AND ready_until>clock_timestamp()
+                """,(rs,i)->new Settings(Difficulty.valueOf(rs.getString(1)),rs.getInt(2)),Tokens.digest(token))
+                .stream().findFirst().orElseThrow(this::unavailable);
     }
 
     void redeem(UUID guest, String token) {
@@ -157,7 +174,7 @@ class Lobby {
             throw LobbyFailure.busy();
         }
         UUID match = UUID.randomUUID();
-        seat(match, "PRIVATE", host, guest);
+        seat(match, "PRIVATE", host, guest,preview(token));
         db.update("UPDATE invite SET closed_at=clock_timestamp(), redeemed_match=? WHERE id=?",
                 match, ids.getFirst());
     }

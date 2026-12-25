@@ -95,12 +95,104 @@ class LobbyIT {
                 .andExpect(cookie().secure(Sessions.COOKIE, true))
                 .andExpect(cookie().sameSite(Sessions.COOKIE, "Strict")).andReturn();
         Cookie session = result.getResponse().getCookie(Sessions.COOKIE);
+        api.perform(write("/queue").cookie(session).content("{\"difficulty\":\"expert\"}"))
+                .andExpect(status().isBadRequest());
+        api.perform(write("/invites").cookie(session).content("{\"minutes\":90}"))
+                .andExpect(status().isBadRequest());
         api.perform(write("/queue").cookie(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("QUEUED")).andExpect(jsonPath("$.ticket").isString())
                 .andExpect(jsonPath("$.tokenDigest").doesNotExist());
         api.perform(write("/invites").cookie(session)).andExpect(status().isConflict());
         db.update("UPDATE guest SET expires_at=now()");
         api.perform(get("/api/lobby").cookie(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void catalogSamplesAndTierCounts() {
+        var rows=db.queryForList("SELECT * FROM problem_revision WHERE published");
+        assertThat(rows).hasSize(30);
+        for (String tier:List.of("EASY","MEDIUM","HARD"))
+            assertThat(rows).filteredOn(r->tier.equals(r.get("difficulty"))).hasSize(10);
+        assertThat(rows).extracting(r->r.get("generator_ref")).doesNotHaveDuplicates();
+        for (var row:rows) {
+            var g=ProblemBank.Generator.valueOf((String)row.get("generator_ref"));
+            var input=new java.util.Scanner((String)row.get("sample_input"));
+            var output=new java.util.Scanner((String)row.get("sample_output"));
+            for (int t=input.nextInt();t>0;t--) {
+                int[] a=new int[input.nextInt()];
+                int k=input.nextInt();
+                java.util.Arrays.setAll(a,i->input.nextInt());
+                long expected=SmallOracle.solve(g,a,k);
+                assertThat(output.nextLong()).as("%s",g).isEqualTo(expected);
+                assertThat(g.answer(a,k)).isEqualTo(expected);
+            }
+            assertThat(input.hasNext() || output.hasNext()).isFalse();
+        }
+    }
+
+    @Test
+    void incompatibleLanesWaitAndAnyTakesOldestCompatibleTicket() {
+        var p=guests(4);
+        lobby.join(p.get(0),Difficulty.HARD);
+        lobby.join(p.get(0),Difficulty.EASY);
+        lobby.join(p.get(1),Difficulty.EASY);
+        assertThat(queue.read(10000)).isEmpty();
+        lobby.join(p.get(2));
+        lobby.join(p.get(3),Difficulty.EASY);
+        var proposals=queue.read(10000);
+        assertThat(proposals).hasSize(2);
+        assertThat(proposals.getFirst().first()).isEqualTo(p.getFirst());
+        assertThat(proposals.getFirst().second()).isEqualTo(p.get(2));
+        assertThat(proposals.getFirst().difficulty()).isEqualTo(Difficulty.HARD);
+        assertThat(proposals.getLast().difficulty()).isEqualTo(Difficulty.EASY);
+        for (var proposal:proposals) {
+            lobby.accept(proposal);
+            lobby.accept(proposal);
+            assertThat(db.queryForObject("SELECT difficulty FROM arena_match WHERE id=?",String.class,proposal.id()))
+                    .isEqualTo(proposal.difficulty().name());
+        }
+    }
+
+    private String play(List<UUID> users,Difficulty tier) {
+        var options=new Lobby.Settings(tier,30);
+        String token=lobby.host(users.getFirst(),options).fragment().substring(8);
+        assertThat(lobby.preview(token)).isEqualTo(options);
+        lobby.redeem(users.getLast(),token);
+        assertThatThrownBy(()->lobby.preview(token)).isInstanceOf(LobbyFailure.class);
+        UUID id=db.queryForObject("SELECT id FROM arena_match WHERE ended_at IS NULL",UUID.class);
+        users.forEach(user->rounds.ready(id,user));
+        var frame=views.read(id);
+        assertThat(frame.deadline()-frame.startsAt()).isEqualTo(1800000L);
+        if (tier!=Difficulty.ANY) assertThat(frame.problem().difficulty()).isEqualTo(tier.name());
+        lobby.leave(users.getFirst(),id);
+        return frame.problem().title();
+    }
+
+    @Test
+    void fixedPairExhaustsEachTierBeforeCycling() {
+        var users=guests(2);
+        for (var tier:List.of(Difficulty.EASY,Difficulty.MEDIUM,Difficulty.HARD)) {
+            var history=new ArrayList<String>();
+            for (int i=0;i<10;i++) history.add(play(users,tier));
+            assertThat(history).doesNotHaveDuplicates();
+            assertThat(play(users,tier)).isEqualTo(history.getFirst());
+        }
+    }
+
+    @Test
+    void considersBothHistoriesAndHandlesOneRemainingTask() {
+        var users=guests(4);
+        try {
+            db.update("UPDATE problem_revision SET published=false WHERE published AND generator_ref<>'TOP'");
+            var first=play(users.subList(0,2),Difficulty.ANY);
+            assertThat(play(users.subList(0,2),Difficulty.ANY)).isEqualTo(first);
+            db.update("UPDATE problem_revision SET published=generator_ref='ABOVE'");
+            var second=play(users.subList(2,4),Difficulty.ANY);
+            db.update("UPDATE problem_revision SET published=true WHERE generator_ref IN ('TOP','GAP')");
+            assertThat(play(List.of(users.get(0),users.get(2)),Difficulty.ANY)).isNotIn(first,second);
+        } finally {
+            db.update("UPDATE problem_revision SET published=true WHERE id NOT IN ('peak-v1','pairs-v1')");
+        }
     }
 
     @Test
@@ -278,9 +370,9 @@ class LobbyIT {
     }
 
     private String correct(UUID id) {
-        var problem = bank.choose(id);
-        var cases = bank.generate(id,problem,problem.equals("peak-v1")
-                ? ProblemBank.Generator.WINDOW : ProblemBank.Generator.PAIRS);
+        var problem = db.queryForObject("SELECT problem_id FROM arena_match WHERE id=?",String.class,id);
+        var ref = db.queryForObject("SELECT generator_ref FROM problem_revision WHERE id=?",String.class,problem);
+        var cases = bank.generate(id,problem,ProblemBank.Generator.valueOf(ref));
         return cases.cases().stream().map(test -> test.answer() + "\n")
                 .collect(java.util.stream.Collectors.joining());
     }

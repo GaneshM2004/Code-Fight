@@ -28,7 +28,7 @@ class RoomViews {
     ArenaFrame read(UUID id) {
         return db.query("""
                 SELECT m.revision,m.phase,clock_timestamp() AS server_time,m.starts_at,m.deadline,m.winner,m.reason,
-                    p.title,p.statement,p.constraints_text,p.sample_input,p.sample_output,
+                    p.difficulty,p.title,p.statement,p.constraints_text,p.sample_input,p.sample_output,
                     s.seat_no,g.handle,s.ready,last_attempt.ordinal,last_attempt.passed,last_attempt.status
                 FROM arena_match m JOIN seat s ON s.match_id=m.id JOIN guest g ON g.id=s.guest_id
                 LEFT JOIN problem_revision p ON p.id=m.problem_id
@@ -40,7 +40,7 @@ class RoomViews {
                 """, rs -> {
             if (!rs.next()) throw new LobbyFailure(org.springframework.http.HttpStatus.NOT_FOUND, "Room not found");
             var problem = rs.getString("title") == null ? null : new ArenaFrame.Problem(
-                    rs.getString("title"), rs.getString("statement"), rs.getString("constraints_text"),
+                    rs.getString("difficulty"), rs.getString("title"), rs.getString("statement"), rs.getString("constraints_text"),
                     rs.getString("sample_input"), rs.getString("sample_output"));
             var players = new ArrayList<ArenaFrame.Player>(2);
             var frame = new ArenaFrame(id, rs.getLong("revision"), rs.getString("phase"),

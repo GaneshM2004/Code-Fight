@@ -17,6 +17,14 @@ import static dev.codefight.Sessions.COOKIE;
 class LobbyApi {
     record NewGuest(@NotNull @Pattern(regexp = "[a-zA-Z0-9_]{2,24}") String handle) {}
     record Redeem(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String token) {}
+    record Options(String difficulty, Integer minutes) {
+        Lobby.Settings settings() {
+            int duration = minutes == null ? 10 : minutes;
+            if (duration != 10 && duration != 20 && duration != 30)
+                throw new LobbyFailure(org.springframework.http.HttpStatus.BAD_REQUEST,"Choose 10, 20 or 30 minutes");
+            return new Lobby.Settings(Difficulty.parse(difficulty),duration);
+        }
+    }
     enum Update { heartbeat, cancel }
 
     private final Sessions sessions;
@@ -50,9 +58,10 @@ class LobbyApi {
     }
 
     @PostMapping("/queue")
-    Lobby.View join(@CookieValue(name = COOKIE, required = false) String token) {
+    Lobby.View join(@CookieValue(name = COOKIE, required = false) String token,
+                    @RequestBody(required=false) Options options) {
         Guest guest = admitting(token);
-        lobby.join(guest.id());
+        lobby.join(guest.id(), options == null ? Difficulty.ANY : Difficulty.parse(options.difficulty()));
         return lobby.view(guest);
     }
 
@@ -65,8 +74,16 @@ class LobbyApi {
     }
 
     @PostMapping("/invites")
-    Lobby.Link create(@CookieValue(name = COOKIE, required = false) String token) {
-        return lobby.host(admitting(token).id());
+    Lobby.Link create(@CookieValue(name = COOKIE, required = false) String token,
+                      @RequestBody(required=false) Options options) {
+        return lobby.host(admitting(token).id(),(options == null ? new Options(null,null) : options).settings());
+    }
+
+    @PostMapping("/invites/preview")
+    Lobby.Settings preview(@Valid @RequestBody Redeem body, HttpServletRequest request) {
+        if (!limits.allow("preview:" + request.getRemoteAddr(),30,30))
+            throw new LobbyFailure(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Try again shortly");
+        return lobby.preview(body.token());
     }
 
     @PostMapping("/invites/{id}/{action}")

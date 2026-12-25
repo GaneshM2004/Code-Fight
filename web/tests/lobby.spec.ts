@@ -1,5 +1,24 @@
 import { expect, test, type Page } from "@playwright/test";
 
+async function easyAnswer(page:Page) {
+  const answers:Record<string,string> = {
+    "Peak Window":"max(sum(a[i:i+k]) for i in range(len(a)-k+1))",
+    "Over the Line":"sum(x>k for x in a)",
+    "Longest Streak":"max(map(len,''.join('10'[x!=k] for x in a).split('0')))",
+    "Top Picks":"sum(sorted(a)[-k:])",
+    "Echo Index":"next((i for i,x in enumerate(a) if x in a[:i]),-1)",
+    "Biggest Step":"max([abs(x-y) for x,y in zip(a,a[1:])] or [0])",
+    "Unique Signals":"len(set(a))",
+    "Alternating Lights":"min(sum((i+x+b)%2 for i,x in enumerate(a)) for b in [0,1])",
+    "Balance Point":"next((i for i in range(len(a)) if sum(a[:i])==sum(a[i+1:])),-1)",
+    "Summit Count":"sum(x<y>z for x,y,z in zip(a,a[1:],a[2:]))",
+  };
+  await expect(page.locator(".problem-pane .pane-bar")).toContainText("EASY");
+  const title=await page.locator(".statement h1").innerText();
+  expect(answers[title],title).toBeTruthy();
+  return answers[title];
+}
+
 // Insert a complete document. Synthesizing a sequence of Enter keys adds editor indentation.
 async function replaceCode(page:Page, source:string) {
   await page.evaluate(text => window.CodeFightMonaco!.editor.getModels()[0].setValue(text),source);
@@ -17,15 +36,14 @@ test("a small starter edit earns a private Clean Solve badge", async ({page,brow
   await enter(page,"lynx");
   await page.getByRole("checkbox",{name:/Save my private replay/}).check();
   await enter(rival,"kestrel");
+  await page.getByRole("button",{name:"Easy",exact:true}).click();
   await page.getByText("Find opponent").click();
   await rival.getByText("Find opponent").click();
   const submit=page.getByRole("button",{name:"Submit code"});
   await expect(submit).toBeEnabled({timeout:18000});
   await page.getByLabel("Language").selectOption("python3");
   await expect(page.locator(".view-lines").first()).toContainText("def solve");
-  const peak=await page.locator(".statement h1").innerText()==="Peak Window";
-  const code=peak ? "max(sum(a[i:i+k]) for i in range(len(a)-k+1))" :
-    "sum(a[i]+a[j]==k for i in range(len(a)) for j in range(i))";
+  const code=await easyAnswer(page);
   await page.evaluate(solution=>{
     const m=window.CodeFightMonaco!.editor.getModels()[0];
     m.pushEditOperations([], [{range:{startLineNumber:3,startColumn:12,endLineNumber:3,endColumn:13},
@@ -43,13 +61,16 @@ test("a small starter edit earns a private Clean Solve badge", async ({page,brow
 test("random queue survives refresh, matches a second guest, and releases both seats", async ({page, browser}) => {
   const rival = await browser.newPage();
   await enter(page, "byte");
+  await page.getByText("Medium",{exact:true}).click();
   await page.getByRole("button", {name:"Find opponent"}).click();
   await expect(page.getByText("Cancel search")).toBeVisible();
   const before = await (await page.request.get("/api/lobby")).json();
   await page.reload();
   await expect(page.getByText("Cancel search")).toBeVisible();
   expect((await (await page.request.get("/api/lobby")).json()).ticket).toBe(before.ticket);
+  await expect(page.getByText("Medium difficulty · 10 min")).toBeVisible();
   await enter(rival, "vector");
+  await rival.getByText("Medium",{exact:true}).click();
   await rival.getByText("Find opponent").click();
   await expect(page.locator(".identity").getByText("vector")).toBeVisible();
   await expect(page.getByText(/Random room/)).toHaveText((await rival.getByText(/Random room/).innerText()));
@@ -68,6 +89,8 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   await page.setViewportSize({width:390,height:844});
   await enter(page, "ninja");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByText("Hard",{exact:true}).click();
+  await page.getByLabel("Private round duration").selectOption("30");
   await page.getByText("Create private room").click();
   const link = await page.getByLabel("Room link").inputValue();
   expect(link).toContain("/#invite=");
@@ -75,6 +98,7 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   await enter(rival, "hex", link);
   expect(rival.url()).not.toContain("#invite");
   await expect(page.getByText("Room ready")).toBeVisible();
+  for (const guest of [page,rival]) await expect(guest.getByText("Hard difficulty · 30 min")).toBeVisible();
   await rival.getByText("Join private room").click();
   await expect(page.locator(".identity").getByText("hex")).toBeVisible();
   await expect(rival.getByText(/^Private room · /)).toBeVisible();
@@ -82,7 +106,7 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   await rival.getByText("Confirm leave").click();
   await expect(rival.getByText("Find opponent")).toBeVisible();
   await rival.goto(link);
-  await rival.getByText("Join private room").click();
+  await expect(rival.getByText("Join private room")).toBeDisabled();
   await expect(rival.getByText(/expired, used or host offline/)).toBeVisible();
   await rival.close();
 });
@@ -110,6 +134,7 @@ test("live progress, private drafts, reconnection and a real Python solve", asyn
   await enter(page, "night_owl");
   await page.getByRole("checkbox", {name:/Save my private replay/}).check();
   await enter(rival, "fox");
+  await page.getByRole("button",{name:"Easy",exact:true}).click();
   await page.getByText("Find opponent").click();
   const start = Date.now();
   await rival.getByText("Find opponent").click();
@@ -125,8 +150,7 @@ test("live progress, private drafts, reconnection and a real Python solve", asyn
   const room = (await (await page.request.get("/api/lobby")).json()).match.id;
   const replay = "/api/matches/"+room+"/replay";
   expect((await page.request.get(replay)).status()).toBe(404);
-  const peak = await page.locator(".statement h1").innerText() === "Peak Window";
-  const oracle = peak ? "max(sum(a[i:i+k]) for i in range(n-k+1))" : "sum(a[i]+a[j]==k for i in range(n) for j in range(i))";
+  const oracle=await easyAnswer(page);
   await replaceCode(page,`# private_code_marker
 import time
 for i in range(int(input())):
@@ -179,5 +203,23 @@ for i in range(int(input())):
   await expect(film.getByLabel("Replayed code")).toContainText(oracle);
   expect(frames.join(" ")).not.toMatch(/replay|badge|private_code_marker|secret_compile_detail|scenario|language|digest|answerKey|generator|source|seed/i);
   expect(frames.some(raw => raw.includes("RUNNING") && raw.includes('"passed":1'))).toBeTruthy();
+  await rival.close();
+});
+
+test("incompatible searches wait until a player switches to Any", async ({page,browser})=>{
+  const rival=await browser.newPage();
+  await enter(page,"alpha");
+  await enter(rival,"beta");
+  await page.getByText("Hard",{exact:true}).click();
+  await page.getByText("Find opponent").click();
+  await expect(page.getByText("Cancel search")).toBeVisible();
+  await rival.getByText("Easy",{exact:true}).click();
+  await rival.getByText("Find opponent").click();
+  await expect(rival.getByText("Cancel search")).toBeVisible();
+  await rival.getByText("Switch to Any").click();
+  for (const guest of [page,rival])
+    await expect(guest.locator(".problem-pane .pane-bar")).toContainText("HARD",{timeout:15000});
+  await page.getByText("Leave room").click();
+  await page.getByText("Confirm leave").click();
   await rival.close();
 });

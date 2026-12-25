@@ -88,7 +88,7 @@ class ReplayStore {
             ms = event.ms();
         }
         byte[] raw = json.writeValueAsBytes(events);
-        if (raw.length > 400000 || raw.length+tail.bytes > MAX_RAW || tail.chunks >= 900)
+        if (raw.length > 400000 || raw.length+tail.bytes > MAX_RAW || tail.chunks >= 1900)
             throw new LobbyFailure(PAYLOAD_TOO_LARGE,"Replay budget reached");
         UUID id = UUID.randomUUID();
         int through = tail.seq + events.size();

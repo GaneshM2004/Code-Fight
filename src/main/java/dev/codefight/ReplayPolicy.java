@@ -16,7 +16,7 @@ class ReplayPolicy {
     enum Kind { OPEN, EDIT, PASTE, UNDO, REDO, COMPOSE, HIDDEN, VISIBLE, PULSE, SUBMIT }
     record Event(int ms, Kind kind, Language lang, int at, int remove, String text) {
         int validate(int length, int previous) {
-            if (kind == null || text == null || ms < previous || ms > 610000
+            if (kind == null || text == null || ms < previous || ms > 1810000
                     || text.length() > 65536 || text.contains("\r") || !validUtf16(text)) throw invalid();
             if (kind == Kind.OPEN) {
                 if (lang == null || at != 0 || remove != 0) throw invalid();

@@ -175,12 +175,12 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
       </section>}
       <div className="workspace">
         <section className="problem-pane">
-          <div className="pane-bar"><Braces size={18}/>Problem<span>01 / 01</span></div>
+          <div className="pane-bar"><Braces size={18}/>Problem<span>{problem?.difficulty}</span></div>
           <div className="statement">{problem ? <>
             <h1>{problem.title}</h1>
             <p>{problem.statement}</p>
             <h3>Input &amp; output</h3>
-            <p>Read the number of cases <code>T</code>. Each case starts with <code>n</code> and <code>k</code>, followed by <code>n</code> integers on the next line. Print one result per line.</p>
+            <p>Read the number of cases <code>T</code>. Each case starts with <code>n</code> and <code>k</code>, followed by <code>n</code> integers on the next line. Print one result per line. Use 64-bit integers for sums and counts.</p>
             <h3>Constraints</h3>
             {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
             <div className="samples">

@@ -14,8 +14,8 @@ local retry = redis.call('XAUTOCLAIM', stream, group, consumer, ARGV[2], ARGV[3]
 local result = {retry[1]}
 local function append(entries)
   for _, entry in ipairs(entries) do
-    local values = entry[2] -- id, uuid, a, guest, b, guest
-    table.insert(result, table.concat({entry[1], values[2], values[4], values[6]}, '|'))
+    local values = entry[2] -- id, uuid, a, guest, b, guest, [tier, difficulty]
+    table.insert(result, table.concat({entry[1], values[2], values[4], values[6], values[8] or 'ANY'}, '|'))
   end
 end
 append(retry[2])

@@ -1,6 +1,6 @@
 # Code Fight
 
-Code Fight is a real-time, two-player coding arena built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle, find the next available opponent or send a single-use private room link. When both Monaco editors load, a three-second countdown starts a shared ten-minute round.
+Code Fight is a real-time, two-player coding arena built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle and a difficulty, then find an opponent or send a single-use private room link. When both Monaco editors load, a three-second countdown starts the round.
 
 **Local development only.** Use **Submit code** to compile and run C17, C++20, OpenJDK 21, CPython 3 or PyPy3 against the shared hidden batch. The first accepted submission by server order wins. Only the author can retrieve compiler diagnostics. See [judge operations](runner/README.md) for isolation, budgets, queue recovery and deployment limits.
 
@@ -12,8 +12,20 @@ Code Fight is a real-time, two-player coding arena built with Java 21, Spring Bo
 | [2 · Live arena](https://github.com/GaneshM2004/Code-Fight/tree/milestone-2) | Open Monaco in both windows, simulate a verdict and watch progress over WebSockets. |
 | [3 · Docker judge](https://github.com/GaneshM2004/Code-Fight/tree/milestone-3) | Submit code to an isolated worker and compare results against ten generated cases. |
 | [4 · Private replay](https://github.com/GaneshM2004/Code-Fight/tree/milestone-4) | Scrub through your own edits and see whether an accepted solution earned Clean Solve. |
+| [5 · Problem catalog](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5) | Choose from three tiers, play 30 problems, and set the length of private duels. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
+
+## Difficulty and round length
+
+- **Find opponent** starts a ten-minute duel. Any accepts all tiers. Easy, Medium and Hard each match their own tier or Any. **Switch to Any** cancels a waiting ticket and joins the broader queue. A seat already reserved takes precedence.
+- **Create private room** uses the selected difficulty and a 10, 20 or 30 minute timer. The guest sees both settings before joining. The invite expires after ten minutes regardless of round length. The host must keep the tab open.
+- The [catalog](src/main/resources/db/migration/V5__catalog.sql) has ten tasks per tier. At reveal, the server prefers tasks neither guest has seen this session. If all eligible tasks have been played, it avoids both previous tasks where possible, then picks the least recently seen. A revealed task counts even if a player leaves. Guests starting new sessions get fresh histories.
+- Both players see the same statement and difficulty. Their submissions run against the same ten [generated cases](src/main/java/dev/codefight/ProblemBank.java). Samples and generators are versioned locally. The [roadmap](ROADMAP.md) covers content sourcing, private races and group practice.
+
+The existing POST endpoints accept optional JSON. Send `{"difficulty":"MEDIUM"}` to `/api/queue`, or `{"difficulty":"HARD","minutes":30}` to `/api/invites`. Omitted settings default to `ANY` and 10 minutes. POST the invite token in the body of `/api/invites/preview` to check settings without consuming it. Keep the token out of query strings and logs.
+
+**Upgrading from Milestone 4** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies V5 automatically and keeps the existing database, including both original problem revisions.
 
 ## Run locally
 
@@ -37,13 +49,13 @@ From the project root, build the runner images once and again after changing the
 .\runner\build.ps1
 docker compose up -d --wait
 mvn.cmd package -DskipTests
-java -jar target/code-fight-0.4.0-SNAPSHOT.jar --spring.profiles.active=local
+java -jar target/code-fight-0.5.0-SNAPSHOT.jar --spring.profiles.active=local
 ```
 
 In a second terminal at the project root, start the execution worker after the API is running. Wait for the sandbox preflight message. The local API generates a shared credential in the ignored .local directory.
 
 ```powershell
-java -jar target/code-fight-0.4.0-SNAPSHOT.jar judge
+java -jar target/code-fight-0.5.0-SNAPSHOT.jar judge
 ```
 
 In a third terminal, start the lobby.
@@ -70,7 +82,7 @@ The solution editor blocks paste and drop operations from the first attempt and 
 
 The [recorder](web/app/recorder.ts) captures Monaco operations with UTF-16 ranges, inserted text, relative times, language switches, composition events, undo/redo, visibility transitions and five-second pulses. It never reads the clipboard directly or logs system keys. The median gap uses positive intervals between ordinary edits and composition updates. A replay can contain deleted code. Avoid typing secrets in the editor.
 
-Each second, after 32 operations or at submission, the browser sends a private batch. It retains unacknowledged operations in session storage for reloads. A submit marker travels independently of the judge request so recording cannot hold up admission. The server serializes writes per seat, acknowledges exact retries, rejects gaps, validates edit bounds and allows 15 seconds to finish uploading after the round. Caps per seat are 12,000 events, 900 chunks and 1 MiB of serialized event data. The guest limits are 60 uploads and 12 reads per 30 seconds.
+Each second, after 32 operations or at submission, the browser sends a private batch. It retains unacknowledged operations in session storage for reloads. A submit marker travels independently of the judge request so recording cannot hold up admission. The server serializes writes per seat, acknowledges exact retries, rejects gaps, validates edit bounds and allows 15 seconds to finish uploading after the round. Caps per seat are 12,000 events, 1,900 chunks and 1 MiB of serialized event data. The guest limits are 60 uploads and 12 reads per 30 seconds.
 
 [ReplayStore](src/main/java/dev/codefight/ReplayStore.java) compresses each chunk with GZIP before AES-GCM encryption. Playback rebuilds checkpoints in the browser every 15 seconds of recorded activity or 100 operations. Only the guest who played that seat can retrieve a replay after the match. The guest cookie expires two hours after creation. Every minute a bounded sweep deletes expired guests' chunks and chunks older than two hours, and clears compiler diagnostics older than two hours. A backlog can delay physical deletion. Browser drafts stay local until the tab closes.
 
@@ -96,7 +108,7 @@ $env:CHROME_CHANNEL = "chrome"
 npm.cmd run test:e2e
 ```
 
-With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. They also verify Clean Solve, private replay access, scrubbing, recovery after reload and opt-out. The Java suite covers the clock, oracle, replay policy, purge and queue recovery.
+With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. They also verify Clean Solve, private replay access, scrubbing, recovery after reload and opt-out. The Java suite compares all 30 reference solvers against independent small-input checks on 1,000 random cases each. It verifies every published sample, tier exhaustion, mixed histories, single-task fallback, timing, replay policy, purge and queue recovery. With CHECK_SANDBOX enabled, the five real language starters run a correct Peak Window solution on the same generated batch.
 
 ## Local operations and measurements
 

@@ -81,15 +81,16 @@ class Rounds {
         if (count == 1) {
             db.update("UPDATE arena_match SET wake_at=clock_timestamp()+interval '10 seconds' WHERE id=?", id);
         } else {
-            var problem = problems.choose(id);
+            var problem = problems.choose(id, db);
             var manifest = cases(id, problem);
             int started = db.update("""
                     UPDATE arena_match SET phase='READY',problem_id=?,manifest_digest=?,
                         starts_at=statement_timestamp()+interval '3 seconds',
-                        deadline=statement_timestamp()+interval '603 seconds',
+                        deadline=statement_timestamp()+interval '3 seconds'+minutes*interval '1 minute',
+                        difficulty=(SELECT difficulty FROM problem_revision WHERE id=?),
                         wake_at=statement_timestamp()+interval '3 seconds'
                     WHERE id=? AND wake_at>clock_timestamp()
-                    """, problem, manifest.digest(), id);
+                    """, problem, manifest.digest(), problem, id);
             if (started == 0) {
                 end(id, null, "NOT_READY", true);
                 return;

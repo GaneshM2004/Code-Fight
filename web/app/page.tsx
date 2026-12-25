@@ -7,7 +7,16 @@ import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
 import { preloadEditor } from "./editor";
 
+const tiers = { ANY:"Any", EASY:"Easy", MEDIUM:"Medium", HARD:"Hard" };
+type Tier = keyof typeof tiers;
+type Settings = { difficulty:Tier; minutes:number };
+
+function RoundSettings({ settings }: { settings:Settings }) {
+  return <p className="round-settings">{tiers[settings.difficulty]} difficulty · {settings.minutes} min</p>;
+}
+
 type View = {
+  settings?: Settings;
   handle: string;
   state: "IDLE" | "QUEUED" | "PAIRING" | "HOSTING" | "PAIRED";
   ticket?: string;
@@ -62,6 +71,10 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [handle, setHandle] = useState("");
   const [incoming, setIncoming] = useState("");
+  const [difficulty, setDifficulty] = useState<Tier>("ANY");
+  const [minutes, setMinutes] = useState(10);
+  const [preview, setPreview] = useState<Settings | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [link, setLink] = useState<Link | null>(null);
   const [copied, setCopied] = useState(false);
   const how = useRef<HTMLDialogElement>(null);
@@ -81,6 +94,7 @@ export default function Home() {
       if (!code) return;
       history.replaceState(history.state, "", "/");
       if (/^[a-zA-Z0-9_-]{43}$/.test(code)) {
+        setPreview(null);
         setIncoming(code);
         setMessage("");
       } else setMessage("Invalid room link.");
@@ -91,6 +105,17 @@ export default function Home() {
     if (saved) setLink(JSON.parse(saved));
     return () => window.removeEventListener("hashchange", readInvite);
   }, []);
+
+  useEffect(() => {
+    if (!incoming) return;
+    let active = true;
+    request<Settings>("invites/preview", { token:incoming })
+      .then(settings => { if (active) setPreview(settings); })
+      .catch(error => {
+        if (active) setMessage(error instanceof ApiError ? error.message : "Could not load room settings.");
+      });
+    return () => { active = false; };
+  }, [incoming, previewAttempt]);
 
   // One poll at a time. Invalidate any outstanding response before a user action.
   useEffect(() => {
@@ -136,20 +161,25 @@ export default function Home() {
     sessionStorage.removeItem("host");
   }
 
-  async function act(path: string) {
-    if (pending || (!view && !input.current?.reportValidity())) return;
+  async function act(path: string, switchToAny = false) {
+    if (pending || (path === "invites/redeem" && !preview) || (!view && !input.current?.reportValidity())) return;
     generation.current++;
     setPending(true);
     setMessage("");
     try {
       if (!view) await request("guests", { handle });
       if (path === "invites") {
-        const created = await request<Link>("invites", {});
+        const created = await request<Link>("invites", { difficulty, minutes });
         setLink(created);
         sessionStorage.setItem("host", JSON.stringify(created));
         setView(await request<View>("lobby"));
       } else {
-        const next = await request<View>(path, path === "invites/redeem" ? { token: incoming } : {});
+        const body = path === "invites/redeem" ? { token: incoming } : path === "queue" ? { difficulty } : {};
+        let next = await request<View>(path, body);
+        if (switchToAny && next.state === "IDLE") {
+          setDifficulty("ANY");
+          next = await request<View>("queue", { difficulty:"ANY" });
+        }
         setView(next);
         if (next.state !== "HOSTING") clearLink();
         if (path === "invites/redeem") setIncoming("");
@@ -202,13 +232,30 @@ export default function Home() {
               onChange={e => setHandle(e.target.value)} />
             {!view && <button type="button" aria-label="Random handle" title="Random handle" onClick={randomize}><Dices size={19} /></button>}
           </div>
-          <button className="action primary" disabled={pending || online !== true}>
+          {incoming ? preview ? <RoundSettings settings={preview}/> : message ?
+            <button className="action" type="button" onClick={() => {
+              setMessage("");
+              setPreviewAttempt(n => n+1);
+            }}>Retry preview</button> : <p>Checking room settings…</p>
+          : <fieldset className="tiers" disabled={pending}>
+              <legend>Difficulty <span>Quick duel · 10 min</span></legend>
+              <div>{(Object.keys(tiers) as Tier[]).map(tier =>
+                <button type="button" key={tier} aria-pressed={difficulty===tier}
+                  onClick={()=>setDifficulty(tier)}>{tiers[tier]}</button>)}</div>
+            </fieldset>}
+          <button className="action primary" disabled={pending || online !== true || (!!incoming && !preview)}>
             <Swords size={20}/>{incoming ? "Join private room" : "Find opponent"}
           </button>
           {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setMessage(""); }}>Back to lobby</button>
-            : <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
+            : <div className="private-actions">
+              <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
                 <Link2 size={20}/> Create private room
-              </button>}
+              </button>
+              <select aria-label="Private round duration" value={minutes} disabled={pending}
+                onChange={e=>setMinutes(Number(e.target.value))}>
+                {[10,20,30].map(value=><option key={value} value={value}>{value} min</option>)}
+              </select>
+            </div>}
           <label className="opt-in">
             <input type="checkbox" checked={record} disabled={pending} onChange={e=>{
               setRecord(e.target.checked);
@@ -221,6 +268,7 @@ export default function Home() {
           {view && <ReplayButton/>}
           <small>{view ? "Guest session active" : "No sign-up required"}</small>
         </form> : hosting ? <>
+          {view?.settings && <RoundSettings settings={view.settings}/>}
           <p>Share this single-use link. Keep this tab open while your rival joins.</p>
           {share ? <>
             <input className="share" aria-label="Room link" readOnly value={share} onFocus={e => e.target.select()}/>
@@ -232,18 +280,23 @@ export default function Home() {
           <button className="action" disabled={pending} onClick={() => act("invites/" + view?.inviteId + "/cancel")}>Close room</button>
         </> : <>
           <RivalSearch pairing={state==="PAIRING"}/>
+          {view?.settings && <RoundSettings settings={view.settings}/>}
+          {view?.ticket && view.settings && view.settings.difficulty!=="ANY" &&
+            <button className="action" disabled={pending} onClick={() => act("queue/" + view.ticket + "/cancel",true)}>
+              Switch to Any
+            </button>}
           {view?.ticket && <button className="action" disabled={pending} onClick={() => act("queue/" + view.ticket + "/cancel")}>Cancel search</button>}
         </>}
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.4</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.5</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
-      <p>Find the next available player or share a private room link. Links expire after ten minutes. Keep this tab open to stay available.</p>
-      <p>When both editors load, a countdown starts your ten-minute duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
+      <p>Select a difficulty or choose Any to match across tiers. Quick duels last 10 minutes. Private hosts can choose 10, 20 or 30 minutes. Links expire after ten minutes. Keep this tab open to stay available.</p>
+      <p>When both editors load, a countdown starts your duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
       <p>Type your solution in the editor. Pasting and dropping code are disabled in every duel.</p>
       <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>
     </dialog>
