@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleHelp, Copy, Dices, Link2, LoaderCircle, Swords, UserRound, X } from "lucide-react";
+import { Check, CircleHelp, Copy, Dices, Link2, Swords, UserRound, X } from "lucide-react";
 import { Scenery } from "./scenery";
 import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
@@ -32,6 +32,26 @@ async function request<T>(path: string, body?: object): Promise<T> {
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, data?.detail ?? "Could not connect to the lobby.");
   return data as T;
+}
+
+function RivalSearch({pairing}:{pairing:boolean}) {
+  const [elapsed,setElapsed] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((performance.now()-start)/1000)),1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const time = [Math.floor(elapsed/60),elapsed%60].map(n=>String(n).padStart(2,"0")).join(":");
+
+  return <>
+    <div className="rival-radar" aria-hidden="true">
+      <div className="radar-sweep"/>
+      <i/><i/><i/>
+      <Swords size={26}/>
+    </div>
+    <div className="search-time" role="timer" aria-label="Search time">{time}</div>
+    <p>{pairing ? "Reserving your seats…" : "Waiting for another player…"}</p>
+  </>;
 }
 
 export default function Home() {
@@ -195,7 +215,7 @@ export default function Home() {
               sessionStorage.setItem("replayOptIn",e.target.checked ? "yes":"no");
             }}/>
             <span>Save my private replay
-              <span>Editor edits, paste timing and tab visibility for this guest session (up to 2 hours).</span>
+              <span>Editor edits, timing and tab visibility for this guest session (up to 2 hours).</span>
             </span>
           </label>
           {view && <ReplayButton/>}
@@ -211,8 +231,7 @@ export default function Home() {
           </> : <p>Open the original tab to copy the link, or close this room to create a new one.</p>}
           <button className="action" disabled={pending} onClick={() => act("invites/" + view?.inviteId + "/cancel")}>Close room</button>
         </> : <>
-          <LoaderCircle className="spinner" size={42}/>
-          <p>{state === "QUEUED" ? "Waiting for another player…" : "Reserving your seats…"}</p>
+          <RivalSearch pairing={state==="PAIRING"}/>
           {view?.ticket && <button className="action" disabled={pending} onClick={() => act("queue/" + view.ticket + "/cancel")}>Cancel search</button>}
         </>}
         {message && <p role="alert">{message}</p>}
@@ -225,7 +244,8 @@ export default function Home() {
       <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
       <p>Find the next available player or share a private room link. Links expire after ten minutes. Keep this tab open to stay available.</p>
       <p>When both editors load, a countdown starts your ten-minute duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
-      <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits, no paste over 80 UTF-16 units and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>
+      <p>Type your solution in the editor. Pasting and dropping code are disabled in every duel.</p>
+      <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>
     </dialog>
   </div>;
 }

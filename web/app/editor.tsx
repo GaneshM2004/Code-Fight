@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ShieldAlert } from "lucide-react";
 import type { Operation } from "./recorder";
 import starters from "./starters.json";
 import type { editor as Monaco } from "monaco-editor";
@@ -41,6 +42,46 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
   const instance = useRef<Monaco.IStandaloneCodeEditor | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [warning, setWarning] = useState(false);
+
+  useEffect(() => {
+    const host = container.current!;
+    let timer:number;
+    function warn() {
+      setWarning(true);
+      window.clearTimeout(timer);
+      timer=window.setTimeout(()=>setWarning(false),4000);
+    }
+    function block(event:Event) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      warn();
+    }
+    function shortcut(event:KeyboardEvent) {
+      if (event.isComposing || event.getModifierState("AltGraph")) return;
+      if (((event.ctrlKey || event.metaKey) && (event.code==="KeyV" || event.key.toLowerCase()==="v"))
+          || (event.shiftKey && event.key==="Insert")) block(event);
+    }
+    function beforeInput(event:InputEvent) {
+      if (event.inputType.startsWith("insertFromPaste") || event.inputType==="insertFromDrop") block(event);
+    }
+    // Capture before Monaco can edit the model, write a draft or emit a replay event.
+    const listeners=new AbortController();
+    const options={capture:true,signal:listeners.signal};
+    host.addEventListener("keydown",shortcut,options);
+    host.addEventListener("paste",block,options);
+    host.addEventListener("beforeinput",beforeInput,options);
+    host.addEventListener("drop",block,options);
+    // The editor menu can read the clipboard without firing a browser paste event.
+    const commands=loaded ? ["editor.action.clipboardPasteAction","editor.action.pasteAs","editor.action.pasteAsText"]
+      .map(id=>window.CodeFightMonaco!.editor.addCommand({id,run:warn})) : [];
+    return () => {
+      listeners.abort();
+      commands.forEach(command=>command.dispose());
+      window.clearTimeout(timer);
+    };
+  }, [loaded]);
+
   useEffect(() => {
     let disposed = false;
     preloadEditor().then(({editor}) => {
@@ -58,6 +99,7 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
         fontFamily:"JetBrains Mono, monospace", fontSize:14, lineHeight:23, lineNumbersMinChars:3,
         scrollBeyondLastLine:false, padding:{top:14}, ariaLabel:"Solution editor",
         stickyScroll:{enabled:false}, roundedSelection:false, tabSize:4, wordWrap:"on",
+        pasteAs:{enabled:false}, dropIntoEditor:{enabled:false}, dragAndDrop:false,
       });
       setLoaded(true);
     }).catch(() => {if (!disposed) setFailed(true);});
@@ -71,20 +113,17 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
       sessionStorage.getItem(key) ?? starters[language], languages[language][1]);
     instance.current.setModel(model);
     const host = container.current!;
-    let pasting = false;
     let composing = false;
-    const paste = () => { pasting=true; setTimeout(()=>{pasting=false;},0); };
     const start = () => {composing=true;};
     const end = () => {composing=false;};
     if (record) {
-      host.addEventListener("paste",paste,true);
       host.addEventListener("compositionstart",start,true);
       host.addEventListener("compositionend",end,true);
     }
     onChange(model.getValue(),language);
     const sub = model.onDidChangeContent(event => {
       const kind = event.isUndoing ? "UNDO" : event.isRedoing ? "REDO" :
-        pasting ? "PASTE" : composing ? "COMPOSE" : "EDIT";
+        composing ? "COMPOSE" : "EDIT";
       // Monaco offsets address the old UTF-16 model. Apply highest offsets first.
       const edits = record ? [...event.changes].sort((a,b)=>b.rangeOffset-a.rangeOffset) : [];
       onChange(model.getValue(),language,edits.map(change=>({
@@ -95,7 +134,6 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
     });
     onReady();
     return () => {
-      host.removeEventListener("paste",paste,true);
       host.removeEventListener("compositionstart",start,true);
       host.removeEventListener("compositionend",end,true);
       sub.dispose();
@@ -107,6 +145,10 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
 
   return <>
     <div className="code-host" ref={container}/>
+    {warning && !locked && <div className="paste-warning" role="alert">
+      <ShieldAlert size={18} aria-hidden="true"/>
+      <span><strong>Paste blocked.</strong> Type your solution in the editor.</span>
+    </div>}
     {!loaded && <div className="editor-loading">{failed ? "Editor unavailable. Reload this tab." : "Loading editor…"}</div>}
   </>;
 }

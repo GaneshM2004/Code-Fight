@@ -47,6 +47,13 @@
 .samples pre { flex:1; border-radius:9px; border:1px solid #282a36; padding:12px; background:#0c0d15; margin:0; user-select:all }
 .editor-wrap { flex:1; position:relative; background:#101119; min-height:0 }
 .code-host,.editor-loading,.countdown { position:absolute; inset:0 }
+.paste-warning[role=alert] {
+  position:absolute; z-index:5; left:50%; bottom:14px; transform:translateX(-50%);
+  display:flex; align-items:center; gap:10px; width:max-content; max-width:calc(100% - 28px);
+  padding:11px 14px; border:1px solid #a97146; border-radius:10px; color:#ffe0bd;
+  background:#30221b; box-shadow:0 6px 20px #0005; font-size:14px; pointer-events:none
+}
+.paste-warning svg { flex:none; color:#ffba73 }
 .editor-loading,.countdown { display:grid; place-items:center; align-content:center; background:#0b0d16c9; backdrop-filter:blur(3px); color:#eeeefa; font-weight:600 }
 .countdown b { font:italic 800 94px/1 var(--display); color:var(--green) }
 .judge-controls { padding:16px 20px; border-top:1px solid #2b2d39; background:#161822 }

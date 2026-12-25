@@ -56,8 +56,29 @@ p { color:#c1c3d2; font-size:15px; line-height:1.55 }
 .duel strong { font:600 16px var(--mono); color:var(--green); overflow-wrap:anywhere }
 .duel strong:last-child { color:#be9aff }
 .share { font:13px var(--mono); color:white }
-.spinner { color:var(--green); animation:spin 1.5s linear infinite }
-@keyframes spin { to { transform:rotate(1turn) } }
+.rival-radar {
+  position:relative; display:grid; place-items:center; width:126px; aspect-ratio:1; margin:0 auto 18px;
+  color:var(--green); border-radius:50%; border:1px solid #b5ff4966; overflow:hidden;
+  background:repeating-radial-gradient(circle,#b5ff4929 0 1px,transparent 1px 21px),
+    linear-gradient(90deg,transparent 49.5%,#b5ff4926 50%,transparent 50.5%),
+    linear-gradient(transparent 49.5%,#b5ff4926 50%,transparent 50.5%),#101a18;
+  box-shadow:0 0 28px #b5ff4912,inset 0 0 18px #b5ff490f
+}
+.radar-sweep {
+  position:absolute; inset:0; background:conic-gradient(transparent 260deg,#b5ff4940 354deg,#b5ff49);
+  animation:rival-scan 2.4s linear infinite
+}
+.rival-radar svg { position:relative; background:#142018; padding:7px; box-sizing:content-box; border-radius:50% }
+.rival-radar i {
+  position:absolute; width:7px; height:7px; border-radius:50%; left:71%; top:20%;
+  background:#cba9ff; box-shadow:0 0 10px #b58aff; animation:rival-ping 2.4s ease-out infinite
+}
+.rival-radar i:nth-of-type(2) { left:57%; top:76%; animation-delay:-1.55s }
+.rival-radar i:nth-of-type(3) { left:16%; top:40%; animation-delay:-.8s }
+.search-time { color:var(--green); font:600 18px var(--mono); letter-spacing:.08em }
+.search-time + p { margin:6px 0 22px }
+@keyframes rival-scan { to { transform:rotate(360deg) } }
+@keyframes rival-ping { 0%,100% { opacity:.25 } 12% { opacity:1; transform:scale(1.45) } }
 @media(max-width:1070px) {
   .fighter { width:calc(50% - 218px); left:0 }
   .fighter.right { right:0 }

@@ -17,7 +17,19 @@ The first two snapshots were reconstructed when the project moved to GitHub and 
 
 ## Run locally
 
-Use JDK 21, Maven 3.9+, Docker with Compose and Linux x86-64 containers using cgroup v2, and Node.js 24 with npm. In PowerShell, set JAVA_HOME to your JDK 21 directory if Maven defaults to a different JDK.
+Use JDK 21, Maven 3.9+, Docker with Compose and Linux x86-64 containers using cgroup v2, and Node.js 24 with npm.
+
+### Windows shortcuts
+
+Double-click [start.bat](start.bat) in the project root. It selects JDK 21 for Code Fight, starts Docker Desktop if needed, checks the runner images, starts PostgreSQL, Redis, the API and judge, then opens [localhost:3000](http://localhost:3000) when the web app is ready. A second launch reopens the lobby. Use an InPrivate or Incognito window for the other player.
+
+Double-click [stop.bat](stop.bat) to stop this launcher's services. It leaves Docker Desktop, existing database volumes and any Compose services that were already running in place. For manually launched servers, use Ctrl+C in their own terminals.
+
+The launcher looks for JDK 21 in `JAVA_HOME` and `%ProgramFiles%\Java`. It rebuilds a missing or outdated application JAR and installs missing web dependencies on first use. Run `npm.cmd ci` in `web` after changing the lockfile, and rerun `.\runner\build.ps1` after changing the runner. Logs are in `.local\launcher.log`, `.local\api.log`, `.local\judge.log` and `.local\web.log`. Set `CODE_FIGHT_NONINTERACTIVE=1` to skip browser launch and error pauses.
+
+### Manual startup
+
+In PowerShell, set JAVA_HOME to your JDK 21 directory if Maven defaults to a different JDK.
 
 From the project root, build the runner images once and again after changing the runner. Start the databases and API.
 
@@ -51,10 +63,12 @@ Stop the worker and both servers with Ctrl+C. Run `docker compose stop` to stop 
 ## Private replay and Clean Solve
 
 1. Check **Save my private replay** in the lobby before joining. Recording defaults to off. The choice stays in that tab until you change it or close the tab.
-2. Play a round. Try changing languages, undoing a paste or refreshing. After the result, open **My replay**. Drag the slider, play through edits or jump to the accepted attempt. Playback skips long idle periods.
+2. Play a round. Try changing languages, undoing an edit or refreshing. After the result, open **My replay**. Drag the slider, play through edits or jump to the accepted attempt. Playback skips long idle periods.
 3. Return to the lobby and open **My replays** to revisit the last 20 recorded matches during the same guest session. The opponent sees only the regular progress frame.
 
-The [recorder](web/app/recorder.ts) captures Monaco operations with UTF-16 ranges, inserted text, relative times, language switches, paste and composition events, undo/redo, visibility transitions and five-second pulses. It never reads the clipboard directly or logs system keys. The median gap uses positive intervals between ordinary edits and composition updates. A replay can contain deleted code. Avoid typing secrets in the editor.
+The solution editor blocks paste and drop operations from the first attempt and shows a warning, even when replay is off. Blocked text stays out of the draft and replay. This is a browser restriction. Modified clients can still submit code directly.
+
+The [recorder](web/app/recorder.ts) captures Monaco operations with UTF-16 ranges, inserted text, relative times, language switches, composition events, undo/redo, visibility transitions and five-second pulses. It never reads the clipboard directly or logs system keys. The median gap uses positive intervals between ordinary edits and composition updates. A replay can contain deleted code. Avoid typing secrets in the editor.
 
 Each second, after 32 operations or at submission, the browser sends a private batch. It retains unacknowledged operations in session storage for reloads. A submit marker travels independently of the judge request so recording cannot hold up admission. The server serializes writes per seat, acknowledges exact retries, rejects gaps, validates edit bounds and allows 15 seconds to finish uploading after the round. Caps per seat are 12,000 events, 900 chunks and 1 MiB of serialized event data. The guest limits are 60 uploads and 12 reads per 30 seconds.
 
