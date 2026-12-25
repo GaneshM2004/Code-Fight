@@ -61,9 +61,9 @@ class Rounds {
     private Timestamp clock() { return db.queryForObject("SELECT clock_timestamp()", Timestamp.class); }
 
     private ProblemBank.Manifest cases(UUID id, String revision) {
-        String generator = db.queryForObject("SELECT generator_ref FROM problem_revision WHERE id=?",
-                String.class, revision);
-        return problems.generate(id, revision, ProblemBank.Generator.valueOf(generator));
+        return db.queryForObject("SELECT generator_ref,input_kind FROM problem_revision WHERE id=?",
+                (rs,i) -> problems.generate(id, revision, ProblemBank.Generator.valueOf(rs.getString(1)),
+                        ProblemBank.Input.valueOf(rs.getString(2))), revision);
     }
 
     private void changed(UUID id) {
@@ -83,14 +83,16 @@ class Rounds {
         } else {
             var problem = problems.choose(id, db);
             var manifest = cases(id, problem);
+            var tier = Difficulty.valueOf(db.queryForObject("SELECT difficulty FROM problem_revision WHERE id=?",
+                    String.class, problem));
             int started = db.update("""
                     UPDATE arena_match SET phase='READY',problem_id=?,manifest_digest=?,
                         starts_at=statement_timestamp()+interval '3 seconds',
-                        deadline=statement_timestamp()+interval '3 seconds'+minutes*interval '1 minute',
-                        difficulty=(SELECT difficulty FROM problem_revision WHERE id=?),
+                        deadline=statement_timestamp()+interval '3 seconds'+coalesce(minutes,?)*interval '1 minute',
+                        difficulty=?, minutes=coalesce(minutes,?),
                         wake_at=statement_timestamp()+interval '3 seconds'
                     WHERE id=? AND wake_at>clock_timestamp()
-                    """, problem, manifest.digest(), problem, id);
+                    """, problem, manifest.digest(), tier.minutes, tier.name(), tier.minutes, id);
             if (started == 0) {
                 end(id, null, "NOT_READY", true);
                 return;

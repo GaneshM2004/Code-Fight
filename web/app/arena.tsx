@@ -69,6 +69,9 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
   const seconds = Math.max(0,Math.ceil(((frame?.deadline ?? now) - now)/1000));
   const countdown = Math.max(1, Math.ceil(((frame?.startsAt ?? now)-now)/1000));
   const problem = frame?.problem;
+  const inputKind = problem?.inputKind ?? "ARRAY_K";
+  const isText = inputKind.startsWith("STRING");
+  const hasK = inputKind.endsWith("_K");
   const prefix = "matches/" + room.id;
   const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? "Draw" :
     frame.winner === room.seat ? "You win!" : "Rival wins";
@@ -179,14 +182,25 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
           <div className="statement">{problem ? <>
             <h1>{problem.title}</h1>
             <p>{problem.statement}</p>
-            <h3>Input &amp; output</h3>
-            <p>Read the number of cases <code>T</code>. Each case starts with <code>n</code> and <code>k</code>, followed by <code>n</code> integers on the next line. Print one result per line. Use 64-bit integers for sums and counts.</p>
-            <h3>Constraints</h3>
-            {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
+            <p className="solve-hint">Complete <code>solve</code> in the editor. The starter handles input and output.</p>
             <div className="samples">
               <div><h3>Sample input</h3><pre>{problem.input}</pre></div>
               <div><h3>Output</h3><pre>{problem.output}</pre></div>
             </div>
+            {problem.explanation && <>
+              <h3>Explanation</h3>
+              {problem.explanation.split(" | ").map((step,i) =>
+                <p className="worked" key={i}><b>Case {i+1}.</b> {step}</p>)}
+            </>}
+            <h3>Input format</h3>
+            <p>The first line gives the number of test cases <code>T</code>. Each case starts with <code>n</code>
+              {hasK && <> and <code>k</code></>}. The next line contains {isText ?
+                <>a string <code>s</code> of length <code>n</code></> :
+                <><code>n</code> space-separated integers</>}.</p>
+            <h3>Output format</h3>
+            <p>Print one integer per test case on its own line. Use 64-bit integers for sums and counts.</p>
+            <h3>Constraints</h3>
+            {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
           </> : <><h1>Match found</h1><p>Waiting for both editors to load…</p></>}</div>
         </section>
         <section className="solution-pane">
@@ -199,7 +213,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             </select>
           </div>
           <div className="editor-wrap">
-            <Editor room={room.id} record={record} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
+            <Editor room={room.id} inputKind={inputKind} record={record} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
             {phase==="READY" && <div className="countdown" aria-live="polite">Round starts in <b>{countdown}</b></div>}
           </div>
           <div className="judge-controls">

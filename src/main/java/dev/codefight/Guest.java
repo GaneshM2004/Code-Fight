@@ -25,6 +25,7 @@ class Guest {
         this.expiresAt = expiresAt;
     }
 
+    Instant expiresAt() { return expiresAt; }
     UUID id() { return id; }
     String handle() { return handle; }
 }

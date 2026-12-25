@@ -40,7 +40,7 @@ class DockerIT {
         try (var input=getClass().getResourceAsStream("/starters.json")) {
             var starters=mapper.readTree(input);
             for (var language:Language.values()) {
-                String starter=starters.get(language.name()).textValue();
+                String starter=starters.get("ARRAY_K").get(language.name()).textValue();
                 String loop="""
                         long long best = -10000000000000LL, sum = 0;
                         for (int i = 0; i < n; i++) {
@@ -61,6 +61,42 @@ class DockerIT {
                 var result=pool.execute(language,code.getBytes(StandardCharsets.UTF_8),stdin(batch),ignored->{});
                 assertThat(compare(batch,result)).as("%s %s",language,result.diagnostic())
                         .isEqualTo(new Score(10,"AC"));
+            }
+        }
+    }
+
+    @Test void additionalStarterFormatsConsumeCompleteBatches() throws Exception {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        var bank=new ProblemBank("a fixed local key for sandbox tests");
+        try (var input=getClass().getResourceAsStream("/starters.json")) {
+            var starters=mapper.readTree(input);
+            for (var kind : java.util.List.of(ProblemBank.Input.ARRAY,ProblemBank.Input.STRING,ProblemBank.Input.STRING_K)) {
+                var generator=switch (kind) {
+                    case STRING -> ProblemBank.Generator.DISTINCT;
+                    case STRING_K -> ProblemBank.Generator.EXACT;
+                    default -> ProblemBank.Generator.MINIMA;
+                };
+                var batch=bank.generate(new java.util.UUID(12,34),"test",generator,kind);
+                // Return n + (optional k) + first value. This detects missing or misaligned input.
+                for (var language:Language.values()) {
+                    String starter=starters.get(kind.name()).get(language.name()).asText();
+                    String length=switch (language) {
+                        case c -> "n";
+                        case cpp20 -> kind.text() ? "(int)s.size()" : "(int)a.size()";
+                        case java21 -> kind.text() ? "s.length()" : "a.length";
+                        case python3,pypy3 -> kind.text() ? "len(s)" : "len(a)";
+                    };
+                    String first=kind.text() ? switch(language) {
+                        case java21 -> "s.charAt(0)-97";
+                        case c,cpp20 -> "s[0]-97";
+                        case python3,pypy3 -> "ord(s[0])-97";
+                    } : "a[0]";
+                    String code=starter.replaceFirst("return 0L?", "return "+length+"+"+first+(kind.parameter()?"+k":""));
+                    var result=pool.execute(language,code.getBytes(StandardCharsets.UTF_8),stdin(batch),ignored->{});
+                    assertThat(result.status()).as("%s %s %s",kind,language,result.diagnostic()).isEqualTo(Signal.OUTPUT);
+                    assertThat(new String(result.data(),StandardCharsets.US_ASCII).lines().toList())
+                            .isEqualTo(batch.cases().stream().map(c->String.valueOf(c.values().length+c.k()+c.values()[0])).toList());
+                }
             }
         }
     }

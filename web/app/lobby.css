@@ -42,7 +42,8 @@ label { display:block; text-align:left; font-weight:600; font-size:14px; margin:
 .tiers legend { width:100%; text-align:left; font-size:14px; font-weight:600; padding:0 0 8px }
 .tiers legend span { float:right; color:#a7a8ba; font-size:12px }
 .tiers div { display:grid; grid-template-columns:repeat(4,1fr); background:#0b0c12; padding:4px; border:1px solid #373844; border-radius:10px }
-.tiers button { font-size:13px; font-weight:600; border-radius:7px; height:36px; padding:0; color:#c9cada }
+.tiers button { font-size:13px; font-weight:600; border-radius:7px; flex-direction:column; gap:2px; height:48px; padding:0; color:#c9cada }
+.tiers button span { font:10px var(--mono); opacity:.8 }
 .tiers button:hover { background:#232633 }
 .tiers button[aria-pressed=true] { color:var(--green); background:#23301e; box-shadow:inset 0 0 0 1px #b5ff4966 }
 .private-actions { display:flex; gap:8px }
@@ -77,9 +78,13 @@ p { color:#c1c3d2; font-size:15px; line-height:1.55 }
   box-shadow:0 0 28px #b5ff4912,inset 0 0 18px #b5ff490f
 }
 .radar-sweep {
-  position:absolute; inset:0; background:conic-gradient(transparent 260deg,#b5ff4940 354deg,#b5ff49);
-  animation:rival-scan 2.4s linear infinite
+  position:absolute; inset:0; background:conic-gradient(transparent 240deg,#b5ff491c 282deg,#b5ff4980 358deg,#d6ff84 359deg);
+  animation:rival-scan 2.4s linear infinite; will-change:transform
 }
+.radar-sweep::after { content:""; position:absolute; bottom:50%; left:calc(50% - 1px); width:2px; height:50%; background:#dcffa6; box-shadow:0 0 9px #b5ff49 }
+.rival-radar[data-paused=true] > * { animation-play-state:paused }
+.radar-control { font-size:12px; gap:5px; margin:-8px auto 10px; padding:5px 10px; color:#c4c9d7 }
+.radar-control:hover { color:var(--green) }
 .rival-radar svg { position:relative; background:#142018; padding:7px; box-sizing:content-box; border-radius:50% }
 .rival-radar i {
   position:absolute; width:7px; height:7px; border-radius:50%; left:71%; top:20%;
@@ -110,4 +115,8 @@ p { color:#c1c3d2; font-size:15px; line-height:1.55 }
   footer { min-height:46px; font-size:9px }
   .scenery { background:radial-gradient(ellipse at 15% 23%,#243524,transparent 45%),radial-gradient(ellipse at 83% 24%,#28194f,transparent 45%) }
 }
-@media(prefers-reduced-motion:reduce) { * { animation:none!important; transition:none!important } }
+@media(prefers-reduced-motion:reduce) {
+  * { transition:none!important }
+  .rival-radar i { animation:none }
+  .radar-sweep { animation-duration:5s }
+}

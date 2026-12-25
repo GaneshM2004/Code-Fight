@@ -3,7 +3,11 @@ package dev.codefight;
 import org.springframework.http.HttpStatus;
 
 enum Difficulty {
-    ANY, EASY, MEDIUM, HARD;
+    ANY(null), EASY(10), MEDIUM(30), HARD(60);
+
+    // Any has no clock until the match selects a concrete task.
+    final Integer minutes;
+    Difficulty(Integer minutes) { this.minutes = minutes; }
 
     static Difficulty parse(String input) {
         if (input == null) return ANY;

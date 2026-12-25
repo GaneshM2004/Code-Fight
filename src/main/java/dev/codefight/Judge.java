@@ -25,10 +25,17 @@ final class Judge {
     static String stdin(ProblemBank.Manifest cases) {
         StringBuilder text = new StringBuilder().append(cases.cases().size()).append('\n');
         for (var c : cases.cases()) {
-            text.append(c.values().length).append(' ').append(c.k()).append('\n');
-            for (int i = 0; i < c.values().length; i++) {
-                if (i > 0) text.append(' ');
-                text.append(c.values()[i]);
+            var input = cases.input();
+            text.append(c.values().length);
+            if (input.parameter()) text.append(' ').append(c.k());
+            text.append('\n');
+            if (input.text()) {
+                for (int letter : c.values()) text.append((char)('a'+letter));
+            } else {
+                for (int i = 0; i < c.values().length; i++) {
+                    if (i > 0) text.append(' ');
+                    text.append(c.values()[i]);
+                }
             }
             text.append('\n');
         }

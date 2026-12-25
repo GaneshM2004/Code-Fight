@@ -99,9 +99,12 @@ class LobbyIT {
                 .andExpect(status().isBadRequest());
         api.perform(write("/invites").cookie(session).content("{\"minutes\":90}"))
                 .andExpect(status().isBadRequest());
+        db.update("UPDATE guest SET expires_at=now()+interval '5 minutes'");
         api.perform(write("/queue").cookie(session)).andExpect(status().isOk())
+                .andExpect(cookie().maxAge(Sessions.COOKIE,7200))
                 .andExpect(jsonPath("$.state").value("QUEUED")).andExpect(jsonPath("$.ticket").isString())
                 .andExpect(jsonPath("$.tokenDigest").doesNotExist());
+        assertThat(db.queryForObject("SELECT expires_at>now()+interval '75 minutes' FROM guest",Boolean.class)).isTrue();
         api.perform(write("/invites").cookie(session)).andExpect(status().isConflict());
         db.update("UPDATE guest SET expires_at=now()");
         api.perform(get("/api/lobby").cookie(session)).andExpect(status().isUnauthorized());
@@ -116,12 +119,19 @@ class LobbyIT {
         assertThat(rows).extracting(r->r.get("generator_ref")).doesNotHaveDuplicates();
         for (var row:rows) {
             var g=ProblemBank.Generator.valueOf((String)row.get("generator_ref"));
+            var kind=ProblemBank.Input.valueOf((String)row.get("input_kind"));
+            assertThat((String)row.get("explanation")).contains(" | ");
+            assertThat((String)row.get("constraints_text")).doesNotContain("unused");
             var input=new java.util.Scanner((String)row.get("sample_input"));
             var output=new java.util.Scanner((String)row.get("sample_output"));
             for (int t=input.nextInt();t>0;t--) {
                 int[] a=new int[input.nextInt()];
-                int k=input.nextInt();
-                java.util.Arrays.setAll(a,i->input.nextInt());
+                int k=kind.parameter() ? input.nextInt() : 0;
+                if (kind.text()) {
+                    var s=input.next();
+                    assertThat(s).matches("[a-z]+").hasSize(a.length);
+                    java.util.Arrays.setAll(a,i->s.charAt(i)-'a');
+                } else java.util.Arrays.setAll(a,i->input.nextInt());
                 long expected=SmallOracle.solve(g,a,k);
                 assertThat(output.nextLong()).as("%s",g).isEqualTo(expected);
                 assertThat(g.answer(a,k)).isEqualTo(expected);
@@ -153,8 +163,45 @@ class LobbyIT {
         }
     }
 
+    private void checkClock(ArenaFrame frame) {
+        long minutes=switch (frame.problem().difficulty()) {
+            case "EASY" -> 10;
+            case "MEDIUM" -> 30;
+            case "HARD" -> 60;
+            default -> throw new AssertionError("Clock needs a concrete difficulty");
+        };
+        assertThat(frame.deadline()-frame.startsAt()).isEqualTo(minutes*60_000);
+        assertThat(db.queryForObject("SELECT minutes FROM arena_match WHERE id=?",Long.class,frame.id()))
+                .isEqualTo(minutes);
+    }
+
+    @Test
+    void automaticRandomClocksAndPrivateOverrides() {
+        var players=guests(2);
+        for (var tier : Difficulty.values()) {
+            lobby.join(players.getFirst(),Difficulty.ANY);
+            lobby.join(players.getLast(),tier);
+            var proposal=queue.read(10000).getFirst();
+            lobby.accept(proposal);
+            queue.acknowledge(proposal);
+            players.forEach(p->rounds.ready(proposal.id(),p));
+            var frame=views.read(proposal.id());
+            checkClock(frame);
+            if (tier!=Difficulty.ANY) assertThat(frame.problem().difficulty()).isEqualTo(tier.name());
+            lobby.leave(players.getFirst(),proposal.id());
+        }
+        var settings=new Lobby.Settings(Difficulty.HARD,20);
+        var token=lobby.host(players.getFirst(),settings).fragment().substring(8);
+        assertThat(lobby.preview(token)).isEqualTo(settings);
+        lobby.redeem(players.getLast(),token);
+        var match=db.queryForObject("SELECT id FROM arena_match WHERE ended_at IS NULL",UUID.class);
+        players.forEach(p->rounds.ready(match,p));
+        var frame=views.read(match);
+        assertThat(frame.deadline()-frame.startsAt()).isEqualTo(1_200_000L);
+    }
+
     private String play(List<UUID> users,Difficulty tier) {
-        var options=new Lobby.Settings(tier,30);
+        var options=new Lobby.Settings(tier,null);
         String token=lobby.host(users.getFirst(),options).fragment().substring(8);
         assertThat(lobby.preview(token)).isEqualTo(options);
         lobby.redeem(users.getLast(),token);
@@ -162,7 +209,7 @@ class LobbyIT {
         UUID id=db.queryForObject("SELECT id FROM arena_match WHERE ended_at IS NULL",UUID.class);
         users.forEach(user->rounds.ready(id,user));
         var frame=views.read(id);
-        assertThat(frame.deadline()-frame.startsAt()).isEqualTo(1800000L);
+        checkClock(frame);
         if (tier!=Difficulty.ANY) assertThat(frame.problem().difficulty()).isEqualTo(tier.name());
         lobby.leave(users.getFirst(),id);
         return frame.problem().title();
@@ -186,12 +233,12 @@ class LobbyIT {
             db.update("UPDATE problem_revision SET published=false WHERE published AND generator_ref<>'TOP'");
             var first=play(users.subList(0,2),Difficulty.ANY);
             assertThat(play(users.subList(0,2),Difficulty.ANY)).isEqualTo(first);
-            db.update("UPDATE problem_revision SET published=generator_ref='ABOVE'");
+            db.update("UPDATE problem_revision SET published=generator_ref='ABOVE' WHERE explanation IS NOT NULL");
             var second=play(users.subList(2,4),Difficulty.ANY);
-            db.update("UPDATE problem_revision SET published=true WHERE generator_ref IN ('TOP','GAP')");
+            db.update("UPDATE problem_revision SET published=true WHERE explanation IS NOT NULL AND generator_ref IN ('TOP','GAP')");
             assertThat(play(List.of(users.get(0),users.get(2)),Difficulty.ANY)).isNotIn(first,second);
         } finally {
-            db.update("UPDATE problem_revision SET published=true WHERE id NOT IN ('peak-v1','pairs-v1')");
+            db.update("UPDATE problem_revision SET published=true WHERE explanation IS NOT NULL");
         }
     }
 
@@ -351,7 +398,7 @@ class LobbyIT {
         rounds.ready(id, users.get(1));
         var countdown = views.read(id);
         assertThat(countdown.phase()).isEqualTo("READY");
-        assertThat(countdown.deadline() - countdown.startsAt()).isEqualTo(600000L);
+        checkClock(countdown);
         assertThatThrownBy(() -> rounds.submit(id, users.getFirst(), request("c","AC")))
                 .isInstanceOf(LobbyFailure.class);
         db.update("UPDATE arena_match SET starts_at=now()-interval '5 seconds'");
@@ -372,7 +419,7 @@ class LobbyIT {
     private String correct(UUID id) {
         var problem = db.queryForObject("SELECT problem_id FROM arena_match WHERE id=?",String.class,id);
         var ref = db.queryForObject("SELECT generator_ref FROM problem_revision WHERE id=?",String.class,problem);
-        var cases = bank.generate(id,problem,ProblemBank.Generator.valueOf(ref));
+        var cases = bank.generate(id,problem,ProblemBank.Generator.valueOf(ref),views.read(id).problem().inputKind());
         return cases.cases().stream().map(test -> test.answer() + "\n")
                 .collect(java.util.stream.Collectors.joining());
     }
@@ -503,9 +550,9 @@ class LobbyIT {
                 kind.equals("OPEN") ? Judge.Language.python3 : null,at,remove,text);
     }
 
-    private String starter() throws Exception {
+    private String starter(ProblemBank.Input kind) throws Exception {
         try (var in = getClass().getResourceAsStream("/starters.json")) {
-            return json.readTree(in).get("python3").asText();
+            return json.readTree(in).get(kind.name()).get("python3").asText();
         }
     }
 
@@ -515,7 +562,7 @@ class LobbyIT {
         var id = live(players);
         var owner = players.getFirst();
         String path = "/matches/"+id+"/replay";
-        var start = starter();
+        var start = starter(views.read(id).problem().inputKind());
         var draft = "# \uD83D\uDE80\n"+start;
         var first = new ReplayStore.Batch(1,List.of(event(0,"OPEN",0,0,start),event(1,"VISIBLE",0,0,""),
                 event(100,"PASTE",0,0,"# \uD83D\uDE80\n"),event(300,"UNDO",0,5,"")));
@@ -558,18 +605,18 @@ class LobbyIT {
 
     @Test
     void missingEvidenceAndPolicyThresholdsNeverInventACleanSolve() throws Exception {
-        String start=starter();
+        String start=starter(ProblemBank.Input.ARRAY_K);
         for (int size : new int[]{80,81}) {
             var paste="a".repeat(size);
             var solve = new ReplayPolicy.Solve(4,Judge.Language.python3,Tokens.digest(paste+start),500);
             var events = List.of(event(0,"OPEN",0,0,start),event(0,"VISIBLE",0,0,""),event(100,"PASTE",0,0,paste),
                     event(500,"SUBMIT",0,0,""),event(600,"EDIT",0,0,"ignored"));
-            assertThat(policy.badge(events,solve)).isEqualTo(size==80 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
-            assertThat(policy.badge(events.subList(0,2),solve)).isEqualTo("UNVERIFIED");
+            assertThat(policy.badge(events,solve,ProblemBank.Input.ARRAY_K)).isEqualTo(size==80 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
+            assertThat(policy.badge(events.subList(0,2),solve,ProblemBank.Input.ARRAY_K)).isEqualTo("UNVERIFIED");
             var missingVisibility=new ArrayList<>(events);
             missingVisibility.set(1,event(0,"PULSE",0,0,""));
-            assertThat(policy.badge(missingVisibility,solve)).isEqualTo("UNVERIFIED");
-            assertThat(policy.badge(events,new ReplayPolicy.Solve(4,Judge.Language.python3,Tokens.digest(start),500)))
+            assertThat(policy.badge(missingVisibility,solve,ProblemBank.Input.ARRAY_K)).isEqualTo("UNVERIFIED");
+            assertThat(policy.badge(events,new ReplayPolicy.Solve(4,Judge.Language.python3,Tokens.digest(start),500),ProblemBank.Input.ARRAY_K))
                     .isEqualTo("UNVERIFIED");
         }
         for (int duration : new int[]{10000,10001}) {
@@ -577,8 +624,14 @@ class LobbyIT {
             var events = List.of(event(0,"OPEN",0,0,start),event(0,"VISIBLE",0,0,""),event(30,"EDIT",0,0,"x"),
                     event(100,"HIDDEN",0,0,""),event(5100,"PULSE",0,0,""),
                     event(100+duration,"VISIBLE",0,0,""),event(11000,"SUBMIT",0,0,""));
-            assertThat(policy.badge(events,solve)).isEqualTo(duration==10000 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
+            assertThat(policy.badge(events,solve,ProblemBank.Input.ARRAY_K)).isEqualTo(duration==10000 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
         }
+    }
+
+    @Test
+    void replayAcceptsTheEndOfAnHour() {
+        assertThat(event(3_600_000,"PULSE",0,0,"").validate(10,3_595_000)).isEqualTo(10);
+        assertThatThrownBy(()->event(3_700_000,"PULSE",0,0,"").validate(10,0)).isInstanceOf(LobbyFailure.class);
     }
 
     @Test

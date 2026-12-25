@@ -15,13 +15,21 @@ test("rival search stays animated through polls and accessible with reduced moti
   await expect(page.getByRole("timer")).not.toHaveText("00:00");
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:"reduce"});
-  await expect(sweep).toHaveCSS("animation-name","none");
+  const slow=await rotation();
+  await expect.poll(rotation).not.toBe(slow);
+  await page.getByRole("button",{name:"Pause radar"}).click();
+  await expect(sweep).toHaveCSS("animation-play-state","paused");
+  await page.reload();
+  await expect(sweep).toHaveCSS("animation-play-state","paused");
+  await page.getByRole("button",{name:"Resume radar"}).click();
+  const resumed=await rotation();
+  await expect.poll(rotation).not.toBe(resumed);
   const clock=page.getByRole("timer");
   await expect(clock).not.toHaveText(await clock.innerText());
   await expect(page.getByRole("button",{name:"Cancel search"})).toBeInViewport();
 });
 
-async function openDuel(page:Page,record:boolean) {
+async function openDuel(page:Page,record:boolean,problem?:object) {
   const match={id:"test-duel",mode:"PRIVATE",seat:1,opponent:"rival"};
   await page.addInitScript(on=>sessionStorage.setItem("replayOptIn",on ? "yes":"no"),record);
   await page.route("**/api/lobby",route=>route.fulfill({json:{handle:"test_player",state:"PAIRED",match}}));
@@ -32,7 +40,7 @@ async function openDuel(page:Page,record:boolean) {
   await page.routeWebSocket("**/api/ws/*",socket=>{
     const startsAt=Date.now();
     socket.onMessage(()=>socket.send(JSON.stringify({
-      id:match.id,revision:1,phase:"LIVE",serverTime:Date.now(),startsAt,deadline:startsAt+600000,
+      id:match.id,revision:1,phase:"LIVE",serverTime:Date.now(),startsAt,deadline:startsAt+(problem ? 3600000 : 600000),problem,
       players:[{seat:1,ready:true},{seat:2,ready:true}],total:10,
     })));
   });
@@ -81,3 +89,35 @@ for (const record of [false,true]) {
     expect(await content()).toBe(python);
   });
 }
+
+test("subarray minimums uses a one-argument starter and explains the total",async ({page})=>{
+  await openDuel(page,false,{
+    title:"Sum of Subarray Minimums",difficulty:"HARD",inputKind:"ARRAY",
+    statement:"Take the minimum of every nonempty contiguous subarray and return their sum.",
+    input:"2\n4\n3 1 2 4\n2\n-2 -2",output:"17\n-6",
+    explanation:"The total is 10 + 4 + 2 + 1 = 17. | All three minimums are -2.",
+    constraints:"1 <= n <= 6000",
+  });
+  const code=()=>page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].getValue());
+  await expect.poll(code).toContain("solve(const vector<int>& a)");
+  await expect(page.getByText("Input format")).toBeVisible();
+  await expect(page.locator(".worked").first()).toContainText("10 + 4 + 2 + 1 = 17");
+  await expect(page.locator(".statement")).not.toContainText(/\bk\b/);
+  await page.getByLabel("Language").selectOption("python3");
+  await expect.poll(code).toContain("def solve(a):");
+  expect(await code()).not.toMatch(/\bk\b/);
+});
+
+test("string tasks read the word directly",async ({page})=>{
+  await openDuel(page,false,{
+    title:"Substrings with Exactly K Distinct Letters",difficulty:"HARD",inputKind:"STRING_K",
+    statement:"Count all substrings containing exactly k different letters.",
+    input:"1\n4 2\nabac",output:"4",explanation:"The substrings are ab, aba, ba and ac.",
+    constraints:"1 <= k <= 26",
+  });
+  await expect(page.locator(".statement")).toContainText("a string s of length n");
+  await page.getByLabel("Language").selectOption("python3");
+  const code=()=>page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].getValue());
+  await expect.poll(code).toContain("def solve(s, k):");
+  expect(await code()).toContain("s = input().strip()");
+});

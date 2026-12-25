@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleHelp, Copy, Dices, Link2, Swords, UserRound, X } from "lucide-react";
+import { Check, CircleHelp, Copy, Dices, Link2, Pause, Play, Swords, UserRound, X } from "lucide-react";
 import { Scenery } from "./scenery";
 import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
@@ -9,10 +9,11 @@ import { preloadEditor } from "./editor";
 
 const tiers = { ANY:"Any", EASY:"Easy", MEDIUM:"Medium", HARD:"Hard" };
 type Tier = keyof typeof tiers;
-type Settings = { difficulty:Tier; minutes:number };
+const duration = { ANY:"10–60 min", EASY:"10 min", MEDIUM:"30 min", HARD:"60 min" };
+type Settings = { difficulty:Tier; minutes?:number | null };
 
 function RoundSettings({ settings }: { settings:Settings }) {
-  return <p className="round-settings">{tiers[settings.difficulty]} difficulty · {settings.minutes} min</p>;
+  return <p className="round-settings">{tiers[settings.difficulty]} difficulty · {settings.minutes ? settings.minutes+" min" : duration[settings.difficulty]}</p>;
 }
 
 type View = {
@@ -44,6 +45,10 @@ async function request<T>(path: string, body?: object): Promise<T> {
 }
 
 function RivalSearch({pairing}:{pairing:boolean}) {
+  const [paused,setPaused] = useState(false);
+  useEffect(() => {
+    try { setPaused(localStorage.getItem("pauseRadar")==="yes"); } catch { /* Storage is optional. */ }
+  }, []);
   const [elapsed,setElapsed] = useState(0);
   useEffect(() => {
     const start = performance.now();
@@ -53,11 +58,18 @@ function RivalSearch({pairing}:{pairing:boolean}) {
   const time = [Math.floor(elapsed/60),elapsed%60].map(n=>String(n).padStart(2,"0")).join(":");
 
   return <>
-    <div className="rival-radar" aria-hidden="true">
+    <div className="rival-radar" data-paused={paused} aria-hidden="true">
       <div className="radar-sweep"/>
       <i/><i/><i/>
       <Swords size={26}/>
     </div>
+    <button className="radar-control" type="button" onClick={()=>{
+      setPaused(!paused);
+      try { localStorage.setItem("pauseRadar",paused ? "no" : "yes"); } catch { /* Storage is optional. */ }
+    }}>
+      {paused ? <Play size={13}/> : <Pause size={13}/>}
+      {paused ? "Resume radar" : "Pause radar"}
+    </button>
     <div className="search-time" role="timer" aria-label="Search time">{time}</div>
     <p>{pairing ? "Reserving your seats…" : "Waiting for another player…"}</p>
   </>;
@@ -72,7 +84,7 @@ export default function Home() {
   const [handle, setHandle] = useState("");
   const [incoming, setIncoming] = useState("");
   const [difficulty, setDifficulty] = useState<Tier>("ANY");
-  const [minutes, setMinutes] = useState(10);
+  const [minutes, setMinutes] = useState(0);
   const [preview, setPreview] = useState<Settings | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [link, setLink] = useState<Link | null>(null);
@@ -169,7 +181,7 @@ export default function Home() {
     try {
       if (!view) await request("guests", { handle });
       if (path === "invites") {
-        const created = await request<Link>("invites", { difficulty, minutes });
+        const created = await request<Link>("invites", { difficulty, minutes:minutes || undefined });
         setLink(created);
         sessionStorage.setItem("host", JSON.stringify(created));
         setView(await request<View>("lobby"));
@@ -238,10 +250,12 @@ export default function Home() {
               setPreviewAttempt(n => n+1);
             }}>Retry preview</button> : <p>Checking room settings…</p>
           : <fieldset className="tiers" disabled={pending}>
-              <legend>Difficulty <span>Quick duel · 10 min</span></legend>
+              <legend>Difficulty <span>Quick duel · {duration[difficulty]}</span></legend>
               <div>{(Object.keys(tiers) as Tier[]).map(tier =>
                 <button type="button" key={tier} aria-pressed={difficulty===tier}
-                  onClick={()=>setDifficulty(tier)}>{tiers[tier]}</button>)}</div>
+                  onClick={()=>{setDifficulty(tier);setMinutes(0);}} aria-label={tiers[tier]}>
+                  {tiers[tier]}<span>{tier==="ANY" ? "Mixed" : duration[tier]}</span>
+                </button>)}</div>
             </fieldset>}
           <button className="action primary" disabled={pending || online !== true || (!!incoming && !preview)}>
             <Swords size={20}/>{incoming ? "Join private room" : "Find opponent"}
@@ -253,7 +267,8 @@ export default function Home() {
               </button>
               <select aria-label="Private round duration" value={minutes} disabled={pending}
                 onChange={e=>setMinutes(Number(e.target.value))}>
-                {[10,20,30].map(value=><option key={value} value={value}>{value} min</option>)}
+                <option value={0}>Auto</option>
+                {[10,20,30,60].map(value=><option key={value} value={value}>{value} min</option>)}
               </select>
             </div>}
           <label className="opt-in">
@@ -294,8 +309,8 @@ export default function Home() {
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
-      <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
-      <p>Select a difficulty or choose Any to match across tiers. Quick duels last 10 minutes. Private hosts can choose 10, 20 or 30 minutes. Links expire after ten minutes. Keep this tab open to stay available.</p>
+      <p>Choose a temporary handle. Your guest session lasts two hours. Joining or waiting for a duel renews a session that would expire too soon.</p>
+      <p>Select a difficulty or choose Any to match across tiers. Easy rounds last 10 minutes, Medium rounds 30 minutes and Hard rounds 60 minutes. Any uses the selected problem’s time limit. Private rooms use the same limits on Auto. Hosts can also set a fixed timer. Links expire after ten minutes. Keep this tab open to stay available.</p>
       <p>When both editors load, a countdown starts your duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
       <p>Type your solution in the editor. Pasting and dropping code are disabled in every duel.</p>
       <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>

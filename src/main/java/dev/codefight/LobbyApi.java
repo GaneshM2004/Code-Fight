@@ -1,6 +1,7 @@
 package dev.codefight;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -19,10 +20,9 @@ class LobbyApi {
     record Redeem(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String token) {}
     record Options(String difficulty, Integer minutes) {
         Lobby.Settings settings() {
-            int duration = minutes == null ? 10 : minutes;
-            if (duration != 10 && duration != 20 && duration != 30)
-                throw new LobbyFailure(org.springframework.http.HttpStatus.BAD_REQUEST,"Choose 10, 20 or 30 minutes");
-            return new Lobby.Settings(Difficulty.parse(difficulty),duration);
+            if (minutes != null && minutes != 10 && minutes != 20 && minutes != 30 && minutes != 60)
+                throw new LobbyFailure(org.springframework.http.HttpStatus.BAD_REQUEST,"Choose 10, 20, 30 or 60 minutes");
+            return new Lobby.Settings(Difficulty.parse(difficulty),minutes);
         }
     }
     enum Update { heartbeat, cancel }
@@ -51,32 +51,34 @@ class LobbyApi {
         return lobby.view(sessions.require(token));
     }
 
-    private Guest admitting(String token) {
+    private Guest admitting(String token, HttpServletResponse response) {
         Guest guest = sessions.require(token);
         limits.require("join:" + guest.id());
+        sessions.coverRound(guest,token,response);
         return guest;
     }
 
     @PostMapping("/queue")
     Lobby.View join(@CookieValue(name = COOKIE, required = false) String token,
-                    @RequestBody(required=false) Options options) {
-        Guest guest = admitting(token);
+                    @RequestBody(required=false) Options options, HttpServletResponse response) {
+        Guest guest = admitting(token,response);
         lobby.join(guest.id(), options == null ? Difficulty.ANY : Difficulty.parse(options.difficulty()));
         return lobby.view(guest);
     }
 
     @PostMapping("/queue/{ticket}/{action}")
     Lobby.View queue(@CookieValue(name = COOKIE, required = false) String token,
-                     @PathVariable UUID ticket, @PathVariable Update action) {
+                     @PathVariable UUID ticket, @PathVariable Update action, HttpServletResponse response) {
         Guest guest = sessions.require(token);
         lobby.updateQueue(guest.id(), ticket, action == Update.cancel);
+        if (action == Update.heartbeat) sessions.coverRound(guest,token,response);
         return lobby.view(guest);
     }
 
     @PostMapping("/invites")
     Lobby.Link create(@CookieValue(name = COOKIE, required = false) String token,
-                      @RequestBody(required=false) Options options) {
-        return lobby.host(admitting(token).id(),(options == null ? new Options(null,null) : options).settings());
+                      @RequestBody(required=false) Options options, HttpServletResponse response) {
+        return lobby.host(admitting(token,response).id(),(options == null ? new Options(null,null) : options).settings());
     }
 
     @PostMapping("/invites/preview")
@@ -96,8 +98,8 @@ class LobbyApi {
 
     @PostMapping("/invites/redeem")
     Lobby.View redeem(@CookieValue(name = COOKIE, required = false) String token,
-                      @Valid @RequestBody Redeem body) {
-        Guest guest = admitting(token);
+                      @Valid @RequestBody Redeem body, HttpServletResponse response) {
+        Guest guest = admitting(token,response);
         lobby.redeem(guest.id(), body.token());
         return lobby.view(guest);
     }

@@ -88,7 +88,7 @@ class ReplayStore {
             ms = event.ms();
         }
         byte[] raw = json.writeValueAsBytes(events);
-        if (raw.length > 400000 || raw.length+tail.bytes > MAX_RAW || tail.chunks >= 1900)
+        if (raw.length > 400000 || raw.length+tail.bytes > MAX_RAW || tail.chunks >= 3800)
             throw new LobbyFailure(PAYLOAD_TOO_LARGE,"Replay budget reached");
         UUID id = UUID.randomUUID();
         int through = tail.seq + events.size();
@@ -134,7 +134,10 @@ class ReplayStore {
                 WHERE s.match_id=? AND s.guest_id=? AND a.status='AC' ORDER BY a.ordinal LIMIT 1
                 """,(rs,i)->new Solve(rs.getInt(1),Judge.Language.valueOf(rs.getString(2)),
                 rs.getBytes(3),rs.getLong(4)),match,guest).stream().findFirst().orElse(null);
-        return new Film(events,policy.badge(events,solve),1,solve == null || solve.seq() < 1 ? null : solve.seq());
+        var input = db.queryForObject("""
+                SELECT p.input_kind FROM arena_match m JOIN problem_revision p ON p.id=m.problem_id WHERE m.id=?
+                """, String.class,match);
+        return new Film(events,policy.badge(events,solve,ProblemBank.Input.valueOf(input)),1,solve == null || solve.seq() < 1 ? null : solve.seq());
     }
 
     @Scheduled(fixedDelay = 60000)

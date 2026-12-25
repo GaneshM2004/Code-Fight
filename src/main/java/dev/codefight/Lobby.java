@@ -17,7 +17,11 @@ class Lobby {
 
     record Room(UUID id, String mode, int seat, String opponent) {}
     record View(String handle, State state, UUID ticket, UUID inviteId, Room match, Settings settings) {}
-    record Settings(Difficulty difficulty, int minutes) {}
+    record Settings(Difficulty difficulty, Integer minutes) {
+        Settings {
+            if (minutes == null) minutes = difficulty.minutes;
+        }
+    }
     record Link(UUID inviteId, String fragment) {}
 
     private final JdbcTemplate db;
@@ -48,12 +52,12 @@ class Lobby {
         if (state.startsWith("Q:")) {
             var parts = state.split(":");
             Difficulty tier = parts.length == 3 ? Difficulty.valueOf(parts[2]) : Difficulty.ANY;
-            return new View(guest.handle(), State.QUEUED, UUID.fromString(parts[1]), null, null, new Settings(tier,10));
+            return new View(guest.handle(), State.QUEUED, UUID.fromString(parts[1]), null, null, new Settings(tier,null));
         }
         var invites = db.query("""
                 SELECT id,difficulty,minutes FROM invite WHERE host=? AND closed_at IS NULL AND expires_at>clock_timestamp()
                 """, (rs,i) -> new View(guest.handle(), State.HOSTING, null, rs.getObject(1,UUID.class),
-                        null, new Settings(Difficulty.valueOf(rs.getString(2)),rs.getInt(3))),guest.id());
+                        null, new Settings(Difficulty.valueOf(rs.getString(2)),rs.getObject(3,Integer.class))),guest.id());
         return invites.isEmpty() ? new View(guest.handle(), State.IDLE, null, null, null, null) : invites.getFirst();
     }
 
@@ -110,7 +114,7 @@ class Lobby {
                     """, p.id());
             return;
         }
-        seat(p.id(), "RANDOM", p.first(), p.second(),new Settings(p.difficulty(),10));
+        seat(p.id(), "RANDOM", p.first(), p.second(),new Settings(p.difficulty(),null));
     }
 
     private void seat(UUID id, String mode, UUID a, UUID b, Settings settings) {
@@ -119,7 +123,7 @@ class Lobby {
         db.update("INSERT INTO seat(match_id,seat_no,guest_id) VALUES (?,1,?),(?,2,?)", id, a, id, b);
     }
 
-    Link host(UUID guest) { return host(guest,new Settings(Difficulty.ANY,10)); }
+    Link host(UUID guest) { return host(guest,new Settings(Difficulty.ANY,null)); }
 
     Link host(UUID guest, Settings settings) {
         requireFree(guest);
@@ -153,7 +157,7 @@ class Lobby {
         return db.query("""
                 SELECT difficulty,minutes FROM invite WHERE token_digest=? AND closed_at IS NULL
                 AND expires_at>clock_timestamp() AND ready_until>clock_timestamp()
-                """,(rs,i)->new Settings(Difficulty.valueOf(rs.getString(1)),rs.getInt(2)),Tokens.digest(token))
+                """,(rs,i)->new Settings(Difficulty.valueOf(rs.getString(1)),rs.getObject(2,Integer.class)),Tokens.digest(token))
                 .stream().findFirst().orElseThrow(this::unavailable);
     }
 

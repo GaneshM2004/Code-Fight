@@ -14,7 +14,7 @@ A host can reuse a room for another round, switch difficulty or move from a race
 
 ### Build the catalog offline
 
-The [catalog](src/main/resources/db/migration/V5__catalog.sql) has 30 playable tasks. [ProblemBank](src/main/java/dev/codefight/ProblemBank.java) separates the **problem** a player remembers from its **revision** and the **test batch** for a particular match.
+The [catalog](src/main/resources/db/migration/V6__duel_refinements.sql) has 30 playable tasks. [ProblemBank](src/main/java/dev/codefight/ProblemBank.java) separates the **problem** a player remembers from its **revision** and the **test batch** for a particular match.
 
 1. Author each problem as one versioned package. Include a stable ID, revision, title, statement, tier, topic, input/output contract, constraints, samples, generator, trusted reference solver, independent small-input checker, provenance and review status. Keep executable generators and solvers in reviewed Java. The database stores allowlisted references.
 2. Draft original tasks in batches. AI can help brainstorm, write examples and suggest edge cases offline. A second reviewer should solve the task from the statement alone. Reject duplicate tasks that only change names or stories.
@@ -35,21 +35,21 @@ Start with original questions. Add imports only when the format and licensing sa
 
 ### First 30 tasks
 
-The two existing tasks count toward the 30. The first set uses the current array plus parameter input and single-integer output, so all five language options can share the current starters. The table groups them by initial difficulty.
+The two existing tasks count toward the 30. Version 5.1 adds worked examples and four starter formats across all five language options. Each problem takes an array or a lowercase string, with an optional parameter, and returns one integer. The table groups them by initial difficulty.
 
 | Tier | First four | Next six |
 | --- | --- | --- |
-| Easy | **Peak Window** (existing), count values above k, longest run equal to k, sum of the k largest values | First repeated value's index, maximum adjacent gap, count distinct values, minimum replacements to alternate even and odd values, equilibrium index, count strict local peaks |
-| Medium | **Pair Radar** (existing), count subarrays summing to k, longest segment with at most k distinct values, minimum feasible largest sum across k contiguous partitions of nonnegative values | Next-greater distance sum, count inversions, longest increasing subsequence length, distinct absolute-difference pairs, minimum swaps to group values at most k, maximum sum of two disjoint length-k windows |
+| Easy | **Best Sales Window**, count values above k, longest run equal to k, sum of the k largest values | First repeated value's index, maximum adjacent gap, count distinct values, minimum replacements to alternate even and odd values, equilibrium index, count strict local peaks |
+| Medium | **Ticket Pairs**, count subarrays summing to k, longest segment with at most k distinct values, minimum feasible largest sum across k contiguous partitions of nonnegative values | Next-greater distance sum, count inversions, longest increasing subsequence length, distinct absolute-difference pairs, minimum swaps to group values at most k, maximum sum of two disjoint length-k windows |
 | Hard | Shortest subarray reaching k with signed values, count subarrays with exactly k distinct values, sum of length-k window maxima, maximum minimum distance for k placements | Count subarrays with median at least k, sum of subarray minima, k-th smallest pair distance, maximum sum of k disjoint segments, count increasing subsequences of length k modulo a fixed prime, minimum cost to merge adjacent piles |
 
 For example, an easy task could ask for the number of readings above k, while a medium task asks for the number of contiguous ranges summing to k. A hard task could require the shortest contiguous range with sum at least k when readings can be negative. These share a parser while exercising three distinct algorithms. Include zeros, repeated values and negative prefixes so shortcuts fail predictably.
 
-Use per-task constraints and remove unused parameters when introducing new input formats. Tier labels are hypotheses. Recalibrate from first-attempt acceptance, median solve time and abandonment after enough sessions. For the next expansion, add strings, grids and graphs via explicit input formats, rendering and checker rules. The [current judge](src/main/java/dev/codefight/Judge.java) expects integer output lines. Check total serialized input size against the [runner](runner/guard.py), particularly for ten large cases.
+Use per-task constraints and remove unused parameters when introducing new input formats. Tier labels are hypotheses. Recalibrate from first-attempt acceptance, median solve time and abandonment after enough sessions. For the next expansion, add grids and graphs via explicit input formats, rendering and checker rules. The [current judge](src/main/java/dev/codefight/Judge.java) expects integer output lines. Check total serialized input size against the [runner](runner/guard.py), particularly for ten large cases.
 
 ### Choose a fair problem quickly
 
-- Offer **Any**, **Easy**, **Medium** and **Hard** in the lobby. Keep the existing ten-minute default for quick duels during the pilot. Let private hosts choose a longer round. Any can pair with a specific tier. Never silently widen a specific request. When a queue is slow, offer a switch to Any. For a private room show the host's tier and round time before entry.
+- Offer **Any**, **Easy**, **Medium** and **Hard** in the lobby. Use 10, 30 and 60 minutes respectively for Easy, Medium and Hard. Let private hosts override the automatic timer. Any can pair with a specific tier. Never silently widen a specific request. When a queue is slow, offer a switch to Any. For a private room show the host's tier and round time before entry.
 - Extend [MatchQueue](src/main/java/dev/codefight/MatchQueue.java) and the queue, pair and read Lua scripts together. Keep one ticket per guest and the existing shared Redis hash tag. Compare the oldest viable queue heads, atomically reserve two compatible tickets and record the resolved tier on the proposal. Carry it through retries into the committed match. Preserve lease expiry, cancellation and duplicate-join behavior.
 - At round start choose from approved revisions in the agreed tier. Prefer tasks unseen by every participant in this session. When that set is empty, avoid everyone's immediately previous task if possible, then choose the task whose most recent exposure across the group is oldest. Break ties with a deterministic match seed. Exclude stable task IDs, so a wording revision never resets history.
 - Record exposure when the problem is first revealed, including abandoned rounds. Read recent history through guest seats, with an optional Redis cache bounded by session expiry. No fingerprinting. A new guest session starts fresh. Offer deliberate repeats in practice.

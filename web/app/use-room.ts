@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { InputKind } from "./editor";
+
 export type Room = { id:string; mode:"RANDOM" | "PRIVATE"; seat:number; opponent:string };
 export type Player = { seat:number; handle:string; ready:boolean; ordinal?:number; passed:number; status?:string };
 type Frame = {
   id:string; revision:number; serverTime:number;
   phase:"PREPARING"|"READY"|"LIVE"|"SETTLING"|"FINISHED"|"VOID";
   startsAt?:number; deadline?:number; winner?:number; reason?:string;
-  problem?:{difficulty:string;title:string;statement:string;constraints:string;input:string;output:string};
+  problem?:{inputKind:InputKind;explanation?:string;difficulty:string;title:string;statement:string;constraints:string;input:string;output:string};
   players:Player[]; total:number;
 };
 

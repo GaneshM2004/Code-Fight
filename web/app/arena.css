@@ -40,6 +40,9 @@
 .statement h1 { font:700 29px/1.2 "Space Grotesk Variable",sans-serif; text-transform:none; margin:0 0 12px }
 .statement h3 { font-size:15px; margin:22px 0 8px }
 .statement p { margin:0; line-height:1.65; color:#bfc1d2 }
+.statement .solve-hint { font-size:14px; margin-top:12px; color:#a5a9bd }
+.statement .worked + .worked { margin-top:10px }
+.statement .worked b { color:#e2e7fc }
 .statement code { color:#b5ff66 }
 .limit,.statement pre { font:13px/1.7 var(--mono); color:#cccfdf; white-space:pre-wrap; overflow-wrap:anywhere }
 .samples { display:grid; grid-template-columns:1.6fr 1fr; gap:10px }

@@ -34,6 +34,19 @@ class Sessions {
     ResponseCookie create(String handle) {
         String token = Tokens.issue();
         guests.save(new Guest(handle, token, Instant.now().plus(TTL)));
+        return cookie(token);
+    }
+
+    // A returning guest must still be able to submit at the end of an hour-long duel.
+    void coverRound(Guest guest, String token, jakarta.servlet.http.HttpServletResponse response) {
+        var now = Instant.now();
+        if (guest.expiresAt().isBefore(now.plus(Duration.ofMinutes(75)))
+                && guests.extend(guest.id(),now,now.plus(TTL)) == 1) {
+            response.addHeader("Set-Cookie",cookie(token).toString());
+        }
+    }
+
+    private ResponseCookie cookie(String token) {
         return ResponseCookie.from(COOKIE, token)
                 .path("/").httpOnly(true).sameSite("Strict").secure(secure).maxAge(TTL).build();
     }

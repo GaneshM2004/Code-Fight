@@ -35,8 +35,10 @@ export function preloadEditor() {
   return loading;
 }
 
-export function Editor({room, language, locked, record, onReady, onChange}: {
-  room: string; language: Language; locked: boolean; record: boolean; onReady: () => void; onChange: (source:string, lang:Language, edits?:Operation[]) => void;
+export type InputKind = keyof typeof starters;
+
+export function Editor({room, inputKind, language, locked, record, onReady, onChange}: {
+  room: string; inputKind: InputKind; language: Language; locked: boolean; record: boolean; onReady: () => void; onChange: (source:string, lang:Language, edits?:Operation[]) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Monaco.IStandaloneCodeEditor | null>(null);
@@ -110,7 +112,7 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
     if (!loaded || !instance.current || !window.CodeFightMonaco) return;
     const key = "draft:" + room + ":" + language;
     const model = window.CodeFightMonaco.editor.createModel(
-      sessionStorage.getItem(key) ?? starters[language], languages[language][1]);
+      sessionStorage.getItem(key) ?? starters[inputKind][language], languages[language][1]);
     instance.current.setModel(model);
     const host = container.current!;
     let composing = false;
@@ -139,7 +141,7 @@ export function Editor({room, language, locked, record, onReady, onChange}: {
       sub.dispose();
       model.dispose();
     };
-  }, [loaded, room, language, record, onReady, onChange]);
+  }, [loaded, room, inputKind, language, record, onReady, onChange]);
 
   useEffect(() => {instance.current?.updateOptions({readOnly:locked});}, [locked, loaded]);
 

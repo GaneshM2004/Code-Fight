@@ -72,20 +72,64 @@ class ProblemBank {
     }
 
     record Case(int[] values, int k, long answer) {}
-    record Manifest(List<Case> cases, byte[] digest) {}
+    enum Input {
+        ARRAY_K, ARRAY, STRING_K, STRING;
+
+        boolean text() { return this == STRING || this == STRING_K; }
+        boolean parameter() { return this == ARRAY_K || this == STRING_K; }
+    }
+    record Manifest(List<Case> cases, byte[] digest, Input input) {}
 
     Manifest generate(UUID id, String revision, Generator generator) {
+        return generate(id,revision,generator,Input.ARRAY_K);
+    }
+
+    Manifest generate(UUID id, String revision, Generator generator, Input input) {
         Random random = new Random(seed(id, "cases/" + revision));
         List<Case> cases = new ArrayList<>(TOTAL);
         StringBuilder canonical = new StringBuilder(revision);
         for (int i = 0; i < TOTAL; i++) {
-            Case sample = revision.equals("peak-v1") || revision.equals("pairs-v1")
-                    ? legacy(random,generator,i) : sample(random,generator,i);
+            Case sample;
+            if (input.text()) sample = word(random,generator,i);
+            else if (revision.equals("peak-v1") || revision.equals("pairs-v1")) sample = legacy(random,generator,i);
+            else sample = sample(random,generator,i);
             cases.add(sample);
             canonical.append('|').append(sample.k()).append(Arrays.toString(sample.values()))
                     .append('=').append(sample.answer());
         }
-        return new Manifest(List.copyOf(cases), Tokens.digest(canonical.toString()));
+        return new Manifest(List.copyOf(cases), Tokens.digest(canonical.toString()),input);
+    }
+
+    // Encode lowercase letters as 0..25 for the frequency and sliding window solvers.
+    private Case word(Random random, Generator generator, int i) {
+        int n = switch (i) {
+            case 0 -> 1;
+            case 1 -> 26;
+            case 2 -> 50;
+            case 9 -> 6000;
+            default -> random.nextInt(5,201);
+        };
+        int alphabet = switch (i) {
+            case 2 -> 1;
+            case 3 -> 2;
+            case 9 -> 26;
+            default -> random.nextInt(3,27);
+        };
+        int[] a = random.ints(n,0,alphabet).toArray();
+        if (i==1) Arrays.setAll(a,j->j);
+        if (i==4) Arrays.setAll(a,j->j%3);
+        int k = switch (generator) {
+            case LIMITED, EXACT -> switch (i) {
+                case 0, 2 -> 1;
+                case 1 -> 26;
+                case 3 -> 3;
+                case 4 -> 2;
+                default -> random.nextInt(1,alphabet+1);
+            };
+            case REPEAT, DISTINCT -> 0;
+            default -> throw new IllegalArgumentException("Unsupported string problem");
+        };
+        return new Case(a,k,generator.answer(a,k));
     }
 
     // V1 rounds already in progress must retain their original manifests.
