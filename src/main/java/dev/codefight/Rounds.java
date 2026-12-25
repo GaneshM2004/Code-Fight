@@ -127,9 +127,9 @@ class Rounds {
         UUID job = UUID.randomUUID();
         db.update("""
                 INSERT INTO submission(id,match_id,ordinal,seat_no,request_id,language,digest,source_enc,
-                    received_at,status) VALUES (?,?,?,?,?,?,?,?,?,'RUNNING')
+                    received_at,status,replay_seq) VALUES (?,?,?,?,?,?,?,?,?,'RUNNING',?)
                 """, job,id,ordinal,number,request.requestId(),request.language().name(),digest,
-                vault.seal(job, source),now);
+                vault.seal(job, source),now,request.replaySeq());
         db.update("INSERT INTO judge_outbox(job_id) VALUES (?)",job);
         changed(id);
         return new Receipt(ordinal);

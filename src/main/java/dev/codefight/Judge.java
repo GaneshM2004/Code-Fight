@@ -12,7 +12,11 @@ final class Judge {
     enum Language { c, cpp20, java21, python3, pypy3 }
     enum Signal { BUILT, PROGRESS, OUTPUT, CE, RE, TLE, MLE, OLE, ERROR }
     record Request(@NotNull UUID requestId, @NotNull Language language,
-                   @NotBlank @Size(max=65536) String source) {}
+                   @NotBlank @Size(max=65536) String source, Integer replaySeq) {
+        Request(UUID requestId, Language language, String source) {
+            this(requestId, language, source, null);
+        }
+    }
     record Task(UUID id, UUID lease, String entry, Language language, byte[] source, String input) {}
     record Result(Signal status, byte[] data, String diagnostic, long cpu, long peak) {}
     record Report(UUID id, UUID lease, String entry, String image, Result result) {}

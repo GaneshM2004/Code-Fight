@@ -1,0 +1,32 @@
+.opt-in { display:flex; align-items:flex-start; gap:10px; margin:20px 0 0; cursor:pointer; font-size:13px }
+.opt-in input { accent-color:var(--green); flex:none; width:16px; height:16px; margin:1px 0 }
+.opt-in span span { display:block; margin-top:4px; color:#b5b5c6; font-size:12px; line-height:1.45; font-weight:400 }
+.capture { margin-bottom:10px; font-size:12px; color:#b7b6cc }
+.panel .open-film { color:#c6a7ff; font-size:13px; margin:18px auto 0 }
+.result .open-film { background:#282337; color:#dac9ff; border:1px solid #7655a2 }
+.result .open-film:hover:not(:disabled) { background:#493566 }
+.result .open-film + dialog + button { margin-left:0 }
+dialog.film { width:min(720px,94vw); max-height:93svh; padding:26px; overflow:auto; text-align:left }
+dialog.film h2 { font-size:27px; margin:0 0 18px }
+dialog.film p { font:12px/1.55 var(--mono); color:#babbce; margin:16px 0 0 }
+dialog.film button { margin:0; border-radius:8px; background:#252635; color:#f4efff; padding:9px 14px; font-size:13px; width:auto }
+dialog.film button:not(:disabled):hover { background:#36384a }
+dialog.film button.close { top:18px; right:18px; padding:5px }
+dialog.film svg { display:block }
+dialog.film .film-item { display:flex; width:100%; justify-content:space-between; margin-top:8px; padding:16px }
+.film-bar,.film-actions,.film-bar span { display:flex; align-items:center; gap:8px }
+.film-bar { justify-content:space-between; color:#c7badf; font:12px var(--mono) }
+.film .clean,.film .clean svg { color:var(--green) }
+.film pre { background:#0c0d15; padding:14px; color:#e4def5; border:1px solid #323348; border-radius:10px; height:clamp(155px,36svh,390px); overflow:auto; font:13px/21px var(--mono); tab-size:4; user-select:text }
+.film input[type=range] { margin:10px 0 14px; width:100%; accent-color:var(--green); cursor:pointer }
+.film-actions { flex-wrap:wrap }
+.film .film-actions button:first-child,.film .film-actions button:first-child svg { background:var(--green); color:#181b11 }
+.film .film-actions button:last-child { margin-left:auto }
+.film-stats { margin-top:20px; display:grid; grid-template-columns:repeat(4,1fr); gap:10px; font-size:12px; color:#aaa9bd }
+.film-stats b { display:block; color:white; margin-bottom:4px; font:16px var(--mono) }
+@media(max-width:540px) {
+  dialog.film { padding:18px }
+  .film-stats { grid-template-columns:1fr 1fr }
+  dialog.film button { padding:8px }
+  .film-bar { font-size:11px }
+}

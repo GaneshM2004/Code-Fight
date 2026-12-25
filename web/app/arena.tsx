@@ -5,6 +5,8 @@ import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Play, Swords, Troph
 import { Editor, languages, type Language } from "./editor";
 import { Fighter } from "./scenery";
 import { useRoom, type Room, type Player } from "./use-room";
+import { Recorder, type Operation } from "./recorder";
+import { ReplayButton } from "./replay";
 import "./arena.css";
 
 const verdicts: Record<string,string> = {
@@ -32,17 +34,29 @@ function format(seconds:number) {
 }
 
 type Props = {
-  room:Room; handle:string; exit:()=>void;
+  record:boolean; room:Room; handle:string; exit:()=>void;
   post:(path:string)=>Promise<unknown>;
   submit:(path:string,body:object)=>Promise<unknown>;
 };
 
-export function Arena({room, handle, exit, post, submit}:Props) {
+export function Arena({record, room, handle, exit, post, submit}:Props) {
   const {frame,now,connected,onReady} = useRoom(room.id);
   const [language, setLanguage] = useState<Language>("cpp20");
   const code = useRef("");
-  const onChange = useCallback((source:string) => { code.current = source; }, []);
-  const retry = useRef<{source:string; language:Language; requestId:string} | null>(null);
+  const recorder = useRef<Recorder | null>(null);
+  const model = useRef<Language>("cpp20");
+  const [initialized,setInitialized] = useState(false);
+  const [lost,setLost] = useState(false);
+  const [saved,setSaved] = useState(false);
+  const onChange = useCallback((source:string, lang:Language, edits?:Operation[]) => {
+    code.current = source;
+    model.current = lang;
+    if (!edits) {
+      recorder.current?.open(lang,source);
+      setInitialized(true);
+    } else for (const edit of edits) recorder.current?.add(edit);
+  }, []);
+  const retry = useRef<{source:string; language:Language; requestId:string; replaySeq?:number} | null>(null);
   const [diagnostic, setDiagnostic] = useState("");
   const [sending,setSending] = useState(false);
   const [error,setError] = useState("");
@@ -83,15 +97,36 @@ export function Arena({room, handle, exit, post, submit}:Props) {
     return () => abort.abort();
   }, [prefix, player?.status, player?.ordinal]);
 
+  useEffect(() => {
+    if (!record || !initialized || !live || !frame?.startsAt || recorder.current || lost) return;
+    try {
+      const capture = new Recorder(room.id,()=>setLost(true));
+      recorder.current=capture;
+      capture.begin(now-frame.startsAt,model.current,code.current);
+    } catch {setLost(true);}
+  }, [record, initialized, live, frame?.startsAt, now, room.id, lost]);
+
+  useEffect(() => {
+    if (!ended || !recorder.current) return;
+    const capture=recorder.current;
+    recorder.current=null;
+    void capture.finish().then(()=>setSaved(true));
+  }, [ended]);
+  useEffect(() => () => {
+    recorder.current?.detach();
+    recorder.current=null;
+  }, []);
+
   async function judge() {
     const source = code.current;
+    if (model.current !== language) {setError("Wait for the editor to load."); return;}
     if (!source.trim()) {setError("Write a solution first."); return;}
     if (new TextEncoder().encode(source).length > 65536) {setError("Maximum source size is 64 KiB."); return;}
     setSending(true);
     setError("");
     const previous = retry.current;
     const body = previous && source === previous.source && language === previous.language
-      ? previous : {source,language,requestId:crypto.randomUUID()};
+      ? previous : {source,language,requestId:crypto.randomUUID(),replaySeq:recorder.current?.signal("SUBMIT")};
     retry.current = body;
     try {
       await submit(prefix + "/submissions", body);
@@ -103,7 +138,11 @@ export function Arena({room, handle, exit, post, submit}:Props) {
 
   async function leave() {
     confirm.current?.close();
-    try { await post(prefix + "/leave"); exit(); }
+    try {
+      await post(prefix + "/leave");
+      void recorder.current?.finish();
+      exit();
+    }
     catch(e) { setError((e as Error).message); }
   }
 
@@ -130,6 +169,8 @@ export function Arena({room, handle, exit, post, submit}:Props) {
       {ended && <section className="result" role="status">
         <Trophy/><div><h2>{headline}</h2>
           <p>{reason[frame?.reason ?? ""]}</p></div>
+        {record && saved && !lost && <ReplayButton id={room.id}/>}
+        {record && !saved && !lost && phase==="FINISHED" && <span>Saving replay...</span>}
         <button onClick={exit}>Back to lobby</button>
       </section>}
       <div className="workspace">
@@ -158,10 +199,12 @@ export function Arena({room, handle, exit, post, submit}:Props) {
             </select>
           </div>
           <div className="editor-wrap">
-            <Editor room={room.id} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
+            <Editor room={room.id} record={record} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
             {phase==="READY" && <div className="countdown" aria-live="polite">Round starts in <b>{countdown}</b></div>}
           </div>
           <div className="judge-controls">
+            {record && <div className="capture">{lost ? "Replay incomplete. Your result is unaffected." :
+              ended ? "Private replay" : "Private replay enabled"}</div>}
             {diagnostic && <pre className="diagnostic">{diagnostic}</pre>}
             <div className="controls">
               <div className="judge-hint"><ShieldCheck size={17}/><strong>10 hidden tests</strong></div>

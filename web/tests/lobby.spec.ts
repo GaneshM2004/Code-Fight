@@ -11,6 +11,35 @@ async function enter(page: Page, name: string, url = "/") {
   await page.getByLabel("Your handle").fill(name);
 }
 
+test("a small starter edit earns a private Clean Solve badge", async ({page,browser}) => {
+  test.setTimeout(45000);
+  const rival=await browser.newPage();
+  await enter(page,"lynx");
+  await page.getByRole("checkbox",{name:/Save my private replay/}).check();
+  await enter(rival,"kestrel");
+  await page.getByText("Find opponent").click();
+  await rival.getByText("Find opponent").click();
+  const submit=page.getByRole("button",{name:"Submit code"});
+  await expect(submit).toBeEnabled({timeout:18000});
+  await page.getByLabel("Language").selectOption("python3");
+  await expect(page.locator(".view-lines").first()).toContainText("def solve");
+  const peak=await page.locator(".statement h1").innerText()==="Peak Window";
+  const code=peak ? "max(sum(a[i:i+k]) for i in range(len(a)-k+1))" :
+    "sum(a[i]+a[j]==k for i in range(len(a)) for j in range(i))";
+  await page.evaluate(solution=>{
+    const m=window.CodeFightMonaco!.editor.getModels()[0];
+    m.pushEditOperations([], [{range:{startLineNumber:3,startColumn:12,endLineNumber:3,endColumn:13},
+      text:solution}],()=>null);
+  },code);
+  await submit.click();
+  await expect(page.getByText("You win!")).toBeVisible({timeout:12000});
+  await page.getByRole("button",{name:"My replay"}).click();
+  await expect(page.getByText("Clean Solve",{exact:true})).toBeVisible();
+  await expect(page.getByLabel("Replayed code")).toContainText(code);
+  await expect(rival.getByRole("button",{name:"My replay"})).toHaveCount(0);
+  await rival.close();
+});
+
 test("random queue survives refresh, matches a second guest, and releases both seats", async ({page, browser}) => {
   const rival = await browser.newPage();
   await enter(page, "byte");
@@ -79,6 +108,7 @@ test("live progress, private drafts, reconnection and a real Python solve", asyn
   const frames: string[] = [];
   rival.on("websocket", ws => ws.on("framereceived", ({payload}) => frames.push(String(payload))));
   await enter(page, "night_owl");
+  await page.getByRole("checkbox", {name:/Save my private replay/}).check();
   await enter(rival, "fox");
   await page.getByText("Find opponent").click();
   const start = Date.now();
@@ -92,6 +122,9 @@ test("live progress, private drafts, reconnection and a real Python solve", asyn
   await page.getByLabel("Language").selectOption("python3");
   await page.locator(".monaco-editor .view-lines").first().click();
   await page.keyboard.press("Control+a");
+  const room = (await (await page.request.get("/api/lobby")).json()).match.id;
+  const replay = "/api/matches/"+room+"/replay";
+  expect((await page.request.get(replay)).status()).toBe(404);
   const peak = await page.locator(".statement h1").innerText() === "Peak Window";
   const oracle = peak ? "max(sum(a[i:i+k]) for i in range(n-k+1))" : "sum(a[i]+a[j]==k for i in range(n) for j in range(i))";
   await replaceCode(page,`# private_code_marker
@@ -127,7 +160,24 @@ for i in range(int(input())):
   await page.getByRole("button",{name:"Submit code"}).click();
   await expect(rival.getByText("Rival wins")).toBeVisible();
   await expect(page.getByText("You win!")).toBeVisible();
-  expect(frames.join(" ")).not.toMatch(/private_code_marker|secret_compile_detail|scenario|language|digest|answerKey|generator|source|seed/i);
+  await page.getByRole("button",{name:"My replay",exact:true}).click();
+  const film = page.getByRole("dialog",{name:"Private replay"});
+  await expect(film.getByLabel("Replayed code")).toContainText(oracle);
+  await expect(film.getByText("Unverified solve")).toBeVisible();
+  await film.getByRole("button",{name:"Start",exact:true}).click();
+  await expect(film.getByLabel("Replayed code")).toContainText("#include");
+  await film.getByRole("button",{name:"Accepted"}).click();
+  await expect(film.getByLabel("Replayed code")).toContainText(oracle);
+  await film.getByRole("button",{name:"Close replay"}).click();
+  expect((await rival.request.get(replay)).status()).toBe(404);
+  expect(await (await rival.request.get("/api/replays")).json()).toEqual([]);
+  const saved=await (await page.request.get(replay)).json();
+  expect(JSON.stringify(saved)).toContain("private_code_marker");
+  await page.getByText("Back to lobby").click();
+  await page.getByText("My replays").click();
+  await page.locator(".film-item").first().click();
+  await expect(film.getByLabel("Replayed code")).toContainText(oracle);
+  expect(frames.join(" ")).not.toMatch(/replay|badge|private_code_marker|secret_compile_detail|scenario|language|digest|answerKey|generator|source|seed/i);
   expect(frames.some(raw => raw.includes("RUNNING") && raw.includes('"passed":1'))).toBeTruthy();
   await rival.close();
 });

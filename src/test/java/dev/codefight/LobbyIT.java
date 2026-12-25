@@ -64,7 +64,7 @@ class LobbyIT {
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
+        db.execute("TRUNCATE replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
@@ -400,6 +400,141 @@ class LobbyIT {
         assertThat(frame.winner()).isNull();
         assertThat(frame.reason()).isEqualTo("TIME");
         assertThat(activeSeats()).isZero();
+    }
+
+    @Autowired ReplayStore replays;
+    @Autowired ReplayPolicy policy;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
+
+    private ReplayPolicy.Event event(int ms, String kind, int at, int remove, String text) {
+        return new ReplayPolicy.Event(ms,ReplayPolicy.Kind.valueOf(kind),
+                kind.equals("OPEN") ? Judge.Language.python3 : null,at,remove,text);
+    }
+
+    private String starter() throws Exception {
+        try (var in = getClass().getResourceAsStream("/starters.json")) {
+            return json.readTree(in).get("python3").asText();
+        }
+    }
+
+    @Test
+    void privateReplayRetriesBoundsUnicodeReloadAndExpiry() throws Exception {
+        var players = guests(3);
+        var id = live(players);
+        var owner = players.getFirst();
+        String path = "/matches/"+id+"/replay";
+        var start = starter();
+        var draft = "# \uD83D\uDE80\n"+start;
+        var first = new ReplayStore.Batch(1,List.of(event(0,"OPEN",0,0,start),event(1,"VISIBLE",0,0,""),
+                event(100,"PASTE",0,0,"# \uD83D\uDE80\n"),event(300,"UNDO",0,5,"")));
+        var second = new ReplayStore.Batch(5,List.of(event(450,"REDO",0,0,"# \uD83D\uDE80\n"),
+                event(1500,"OPEN",0,0,draft), event(5000,"SUBMIT",0,0,"")));
+        var token = Tokens.issue();
+        db.update("UPDATE guest SET token_digest=? WHERE id=?",Tokens.digest(token),owner);
+        var cookie = new Cookie(Sessions.COOKIE,token);
+        api.perform(get("/api"+path)).andExpect(status().isUnauthorized());
+        api.perform(write(path).cookie(cookie).content(json.writeValueAsBytes(first)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.through").value(4));
+        assertThat(replays.append(id,owner,first).through()).isEqualTo(4);
+        assertThatThrownBy(() -> replays.append(id,players.getLast(),first)).isInstanceOf(LobbyFailure.class);
+        for (var bad : List.of(new ReplayStore.Batch(1,second.events()),new ReplayStore.Batch(6,second.events()),
+                new ReplayStore.Batch(5,List.of(event(301,"EDIT",99999,0,""))),
+                new ReplayStore.Batch(5,List.of(event(0,"EDIT",0,0,""))))) {
+            assertThatThrownBy(() -> replays.append(id,owner,bad)).isInstanceOf(LobbyFailure.class);
+        }
+        assertThat(replays.append(id,owner,second).through()).isEqualTo(7);
+        assertThat(db.queryForObject("SELECT count(*) FROM replay_chunk",Integer.class)).isEqualTo(2);
+        api.perform(get("/api"+path).cookie(cookie)).andExpect(status().isNotFound());
+        rounds.submit(id,owner,new Judge.Request(UUID.randomUUID(),Judge.Language.python3,draft,7));
+        assertThat(deliver(take(),Judge.Signal.OUTPUT,correct(id))).isTrue();
+        api.perform(get("/api"+path).cookie(cookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.badge").value("CLEAN_SOLVE"))
+                .andExpect(jsonPath("$.events[5].text").value(draft));
+        api.perform(get("/api/replays").cookie(cookie)).andExpect(jsonPath("$[0].id").value(id.toString()));
+        assertThatThrownBy(() -> replays.watch(id,players.get(1))).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(() -> replays.watch(id,players.getLast())).isInstanceOf(LobbyFailure.class);
+        assertThat(replays.history(players.get(1))).isEmpty();
+        assertThat(redis.opsForHash().get("room:{"+id+"}:snapshot","frame").toString())
+                .doesNotContain("replay","badge","PASTE","def solve");
+        db.update("UPDATE replay_chunk SET created_at=now()-interval '1 minute'");
+        assertThat(replays.watch(id,owner).badge()).isEqualTo("UNVERIFIED");
+        db.update("UPDATE guest SET expires_at=now()-interval '1 second' WHERE id=?",owner);
+        api.perform(get("/api"+path).cookie(cookie)).andExpect(status().isUnauthorized());
+        replays.purge();
+        assertThat(db.queryForObject("SELECT count(*) FROM replay_chunk",Integer.class)).isZero();
+    }
+
+    @Test
+    void missingEvidenceAndPolicyThresholdsNeverInventACleanSolve() throws Exception {
+        String start=starter();
+        for (int size : new int[]{80,81}) {
+            var paste="a".repeat(size);
+            var solve = new ReplayPolicy.Solve(4,Judge.Language.python3,Tokens.digest(paste+start),500);
+            var events = List.of(event(0,"OPEN",0,0,start),event(0,"VISIBLE",0,0,""),event(100,"PASTE",0,0,paste),
+                    event(500,"SUBMIT",0,0,""),event(600,"EDIT",0,0,"ignored"));
+            assertThat(policy.badge(events,solve)).isEqualTo(size==80 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
+            assertThat(policy.badge(events.subList(0,2),solve)).isEqualTo("UNVERIFIED");
+            var missingVisibility=new ArrayList<>(events);
+            missingVisibility.set(1,event(0,"PULSE",0,0,""));
+            assertThat(policy.badge(missingVisibility,solve)).isEqualTo("UNVERIFIED");
+            assertThat(policy.badge(events,new ReplayPolicy.Solve(4,Judge.Language.python3,Tokens.digest(start),500)))
+                    .isEqualTo("UNVERIFIED");
+        }
+        for (int duration : new int[]{10000,10001}) {
+            var solve = new ReplayPolicy.Solve(7,Judge.Language.python3,Tokens.digest("x"+start),11000);
+            var events = List.of(event(0,"OPEN",0,0,start),event(0,"VISIBLE",0,0,""),event(30,"EDIT",0,0,"x"),
+                    event(100,"HIDDEN",0,0,""),event(5100,"PULSE",0,0,""),
+                    event(100+duration,"VISIBLE",0,0,""),event(11000,"SUBMIT",0,0,""));
+            assertThat(policy.badge(events,solve)).isEqualTo(duration==10000 ? "CLEAN_SOLVE":"OUTSIDE_POLICY");
+        }
+    }
+
+    @Test
+    void fivefoldSubmissionBurstSurvivesLostStreamAndDrains() throws Exception {
+        // Exercise admission, durable hand-off and settlement. No language containers in this probe.
+        var guests=guests(60);
+        for (int count : new int[]{5,25}) {
+            var people=guests.subList(count==5 ? 0 : 10,count==5 ? 10 : 60);
+            List<Callable<Rounds.Receipt>> calls=new ArrayList<>();
+            for (int i=0;i<count;i++) {
+                UUID a=people.get(i*2), b=people.get(i*2+1);
+                var link=lobby.host(a);
+                lobby.redeem(b,link.fragment().substring(8));
+                var id=db.queryForObject("SELECT match_id FROM seat WHERE guest_id=?",UUID.class,a);
+                rounds.ready(id,a);
+                rounds.ready(id,b);
+                db.update("UPDATE arena_match SET starts_at=now()-interval '1 second' WHERE id=?",id);
+                rounds.tick(id);
+                calls.add(()->rounds.submit(id,a,request("python3","print(1)")));
+            }
+            jobs.heartbeat();
+            long start=System.nanoTime();
+            assertThat(race(calls)).hasSize(count);
+            jobs.publish();
+            jobs.publish();
+            assertThat(redis.opsForStream().size(JudgeQueue.STREAM)).isEqualTo(count);
+            redis.delete(JudgeQueue.STREAM);
+            db.update("UPDATE judge_outbox SET due_at=now()");
+            jobs.publish();
+            jobs.publish();
+            long oldest = db.queryForObject("SELECT extract(epoch FROM now()-min(received_at))*1000 FROM submission WHERE status='RUNNING'",Long.class);
+            for (int i=0;i<count;i++) {
+                var task=rounds.claim(jobs.take());
+                UUID match=db.queryForObject("SELECT match_id FROM submission WHERE id=?",UUID.class,task.id());
+                assertThat(deliver(task,Judge.Signal.OUTPUT,correct(match))).isTrue();
+                jobs.acknowledge(task.entry());
+            }
+            assertThat(jobs.take()).isNull();
+            assertThat(activeSeats()).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM judge_outbox",Integer.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM arena_match WHERE winner IS DISTINCT FROM 1",Integer.class)).isZero();
+            long p95=db.queryForObject("""
+                    SELECT percentile_disc(0.95) WITHIN GROUP(ORDER BY extract(epoch FROM finished_at-received_at)*1000)
+                    FROM (SELECT * FROM submission ORDER BY received_at DESC LIMIT ?) AS burst
+                    """, Long.class, count);
+            System.out.printf("Synthetic burst jobs=%d oldestMs=%d p95Ms=%d totalMs=%d%n",
+                    count,oldest,p95,(System.nanoTime()-start)/1000000);
+        }
     }
 
     private int activeSeats() {

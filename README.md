@@ -11,6 +11,7 @@ Code Fight is a real-time, two-player coding arena built with Java 21, Spring Bo
 | [1 · Matchmaking](https://github.com/GaneshM2004/Code-Fight/tree/milestone-1) | Pair two guests through the Redis queue or redeem a private link. |
 | [2 · Live arena](https://github.com/GaneshM2004/Code-Fight/tree/milestone-2) | Open Monaco in both windows, simulate a verdict and watch progress over WebSockets. |
 | [3 · Docker judge](https://github.com/GaneshM2004/Code-Fight/tree/milestone-3) | Submit code to an isolated worker and compare results against ten generated cases. |
+| [4 · Private replay](https://github.com/GaneshM2004/Code-Fight/tree/milestone-4) | Scrub through your own edits and see whether an accepted solution earned Clean Solve. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -24,13 +25,13 @@ From the project root, build the runner images once and again after changing the
 .\runner\build.ps1
 docker compose up -d --wait
 mvn.cmd package -DskipTests
-java -jar target/code-fight-0.3.0-SNAPSHOT.jar --spring.profiles.active=local
+java -jar target/code-fight-0.4.0-SNAPSHOT.jar --spring.profiles.active=local
 ```
 
 In a second terminal at the project root, start the execution worker after the API is running. Wait for the sandbox preflight message. The local API generates a shared credential in the ignored .local directory.
 
 ```powershell
-java -jar target/code-fight-0.3.0-SNAPSHOT.jar judge
+java -jar target/code-fight-0.4.0-SNAPSHOT.jar judge
 ```
 
 In a third terminal, start the lobby.
@@ -46,6 +47,22 @@ Open [localhost:3000](http://localhost:3000) in a regular window and a separate 
 The web build bundles Monaco and its worker under `web/public/monaco`. The editor works without a CDN. Each language keeps its own draft in the current tab's session storage up to 65,536 UTF-16 units. Reload the tab during a duel to rejoin. Closing the tab loses local drafts. Leaving before the start cancels the match. Leaving a live match forfeits it. Disconnecting alone lets the clock continue.
 
 Stop the worker and both servers with Ctrl+C. Run `docker compose stop` to stop the backing services and keep the local volumes. PostgreSQL and Redis bind to loopback ports 55432 and 56379.
+
+## Private replay and Clean Solve
+
+1. Check **Save my private replay** in the lobby before joining. Recording defaults to off. The choice stays in that tab until you change it or close the tab.
+2. Play a round. Try changing languages, undoing a paste or refreshing. After the result, open **My replay**. Drag the slider, play through edits or jump to the accepted attempt. Playback skips long idle periods.
+3. Return to the lobby and open **My replays** to revisit the last 20 recorded matches during the same guest session. The opponent sees only the regular progress frame.
+
+The [recorder](web/app/recorder.ts) captures Monaco operations with UTF-16 ranges, inserted text, relative times, language switches, paste and composition events, undo/redo, visibility transitions and five-second pulses. It never reads the clipboard directly or logs system keys. The median gap uses positive intervals between ordinary edits and composition updates. A replay can contain deleted code. Avoid typing secrets in the editor.
+
+Each second, after 32 operations or at submission, the browser sends a private batch. It retains unacknowledged operations in session storage for reloads. A submit marker travels independently of the judge request so recording cannot hold up admission. The server serializes writes per seat, acknowledges exact retries, rejects gaps, validates edit bounds and allows 15 seconds to finish uploading after the round. Caps per seat are 12,000 events, 900 chunks and 1 MiB of serialized event data. The guest limits are 60 uploads and 12 reads per 30 seconds.
+
+[ReplayStore](src/main/java/dev/codefight/ReplayStore.java) compresses each chunk with GZIP before AES-GCM encryption. Playback rebuilds checkpoints in the browser every 15 seconds of recorded activity or 100 operations. Only the guest who played that seat can retrieve a replay after the match. The guest cookie expires two hours after creation. Every minute a bounded sweep deletes expired guests' chunks and chunks older than two hours, and clears compiler diagnostics older than two hours. A backlog can delay physical deletion. Browser drafts stay local until the tab closes.
+
+**Clean Solve v1** requires an accepted submission, a matching language and source digest reconstructed from the [shared starters](web/app/starters.json), an initial visibility signal and continuous event coverage through submission. The first event must arrive on the replay timeline within three seconds of the start. Gaps over ten seconds, unexplained model replacements, ordinary insertions over 80 UTF-16 units, missing data or a submit marker more than three seconds from admission make the solve unverified. Both the marker timestamp and the server receipt of its batch are checked. A recorded paste over 80 UTF-16 units or more than ten consecutive seconds hidden falls outside the policy. Later edits have no bearing on the badge. Client events can be forged and the policy never changes a winner or imposes a penalty.
+
+Upgrading from Milestone 3 requires the API and frontend from the same checkout. Flyway applies [V4](src/main/resources/db/migration/V4__private_replays.sql) at startup. Keep the existing database volumes and runner images.
 
 ## Verify
 
@@ -65,7 +82,26 @@ $env:CHROME_CHANNEL = "chrome"
 npm.cmd run test:e2e
 ```
 
-With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. The game timer and oracle tests live in the Java suite.
+With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. They also verify Clean Solve, private replay access, scrubbing, recovery after reload and opt-out. The Java suite covers the clock, oracle, replay policy, purge and queue recovery.
+
+## Local operations and measurements
+
+Run the [read-only SQL dashboard](ops/overview.sql) against local Compose to inspect queue age, leases, per-language p95 verdict time, settlement order, resource use and replay storage.
+
+```powershell
+Get-Content ops/overview.sql | docker compose exec -T postgres psql -U codefight -v ON_ERROR_STOP=1
+```
+
+The Milestone 4 integration test releases one simultaneous submission per room, deletes the Redis job stream in a disposable instance, makes the PostgreSQL outbox immediately due and drains it with synthetic correct responses. This tests queue recovery and settlement. It bypasses the normal 46-second retry delay and excludes compilation, Docker execution and browser traffic.
+
+| Concurrent jobs | Oldest pending after recovery | p95 admission to verdict | Total to drain |
+| ---: | ---: | ---: | ---: |
+| 5 | 119 ms | 335 ms | 392 ms |
+| 25 | 269 ms | 973 ms | 1,142 ms |
+
+These figures come from one local run on Docker Desktop. Both waves drained completely. A separate test verifies that an earlier accepted submission beats a faster later one.
+
+In a separate four-match Chrome run against the real worker, two games had judged submissions. Those two games averaged 71.49 ms of reported judge CPU per game and 10.82 MiB of peak memory. The other games ended by leaving. The dashboard reported zero ordering errors. Six replay chunks used 2,348 encrypted bytes for 5,484 bytes of event JSON. This small sample excludes idle pool and infrastructure costs. A monetary cost per match needs host prices, throughput and utilization measurements.
 
 ## API
 
@@ -84,6 +120,9 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 | GET (upgrade) | `/ws/{id}` | Authenticated WebSocket. Send plain text READY after editor initialization and SYNC to refresh. |
 | POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and UTF-8 source up to 64 KiB. |
 | GET | `/matches/{id}/submissions/{ordinal}` | Author-only compiler feedback, total CPU microseconds and peak phase memory in bytes. |
+| POST | `/matches/{id}/replay` | Send a 1-based first sequence and up to 32 events. Returns the last contiguous sequence in `through`. The submission accepts an optional `replaySeq`. |
+| GET | `/matches/{id}/replay` | Own post-match events, policy version, badge and accepted sequence when available. |
+| GET | `/replays` | Recent recorded matches for the current guest. |
 
 Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five seconds while waiting. After PAIRED, lobby polling stops and a room socket takes over. The server derives the guest and seat from the cookie and match membership.
 
@@ -107,6 +146,6 @@ Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five
 
 The local profile uses a loopback-only API, local credentials and an HTTP-compatible cookie. For deployment omit the local profile and supply DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT and ARENA_ORIGIN (the exact HTTPS origin without a trailing slash). Set ARENA_CASE_KEY to a high-entropy secret of at least 32 characters, identical on all replicas. Avoid rotation during live rounds. Enable WebSocket upgrades on /api/ws/. Configure Redis credentials and TLS using Spring Data Redis properties. Use dedicated persistent Redis with no eviction. Restrict access to backing services.
 
-Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON for escaped source on submission routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The current entry budget is 5 sessions per IP per 30 seconds, with a separate 5 admissions per guest per 30 seconds.
+Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON on submission and replay routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The current entry budget is 5 sessions per IP per 30 seconds, with a separate 5 admissions per guest per 30 seconds.
 
 Use independent high-entropy ARENA_SOURCE_KEY and ARENA_WORKER_TOKEN secrets outside the local profile. Keep /internal/judge/ private. Public rollout requires a dedicated hardened execution environment, isolation validation and load tests.

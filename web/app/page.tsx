@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CircleHelp, Copy, Dices, Link2, LoaderCircle, Swords, UserRound, X } from "lucide-react";
 import { Scenery } from "./scenery";
+import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
 import { preloadEditor } from "./editor";
 
@@ -35,6 +36,7 @@ async function request<T>(path: string, body?: object): Promise<T> {
 
 export default function Home() {
   const [view, setView] = useState<View | null>(null);
+  const [record,setRecord] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -52,6 +54,7 @@ export default function Home() {
   const share = link && link.inviteId === view?.inviteId ? window.location.origin + "/" + link.fragment : "";
 
   useEffect(() => {
+    setRecord(sessionStorage.getItem("replayOptIn")==="yes");
     void preloadEditor().catch(() => {});
     function readInvite() {
       const code = new URLSearchParams(window.location.hash.slice(1)).get("invite");
@@ -147,7 +150,7 @@ export default function Home() {
   }
 
   if (paired && view?.match) {
-    return <Arena key={view.match.id} room={view.match} handle={view.handle}
+    return <Arena record={record} key={view.match.id} room={view.match} handle={view.handle}
       post={path => request(path, {})} submit={(path, body) => request(path, body)}
       exit={() => {
         clearLink();
@@ -186,6 +189,16 @@ export default function Home() {
             : <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
                 <Link2 size={20}/> Create private room
               </button>}
+          <label className="opt-in">
+            <input type="checkbox" checked={record} disabled={pending} onChange={e=>{
+              setRecord(e.target.checked);
+              sessionStorage.setItem("replayOptIn",e.target.checked ? "yes":"no");
+            }}/>
+            <span>Save my private replay
+              <span>Editor edits, paste timing and tab visibility for this guest session (up to 2 hours).</span>
+            </span>
+          </label>
+          {view && <ReplayButton/>}
           <small>{view ? "Guest session active" : "No sign-up required"}</small>
         </form> : hosting ? <>
           <p>Share this single-use link. Keep this tab open while your rival joins.</p>
@@ -205,13 +218,14 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.3</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.4</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours in this browser.</p>
       <p>Find the next available player or share a private room link. Links expire after ten minutes. Keep this tab open to stay available.</p>
       <p>When both editors load, a countdown starts your ten-minute duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
+      <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits, no paste over 80 UTF-16 units and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>
     </dialog>
   </div>;
 }

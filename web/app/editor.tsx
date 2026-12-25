@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { Operation } from "./recorder";
+import starters from "./starters.json";
 import type { editor as Monaco } from "monaco-editor";
 
 type Engine = { editor: typeof Monaco };
@@ -17,82 +19,6 @@ export const languages = {
 };
 export type Language = keyof typeof languages;
 
-const python = `def solve(a, k):
-    # Return one result per case
-    return 0
-
-for _ in range(int(input())):
-    n, k = map(int, input().split())
-    a = list(map(int, input().split()))
-    print(solve(a, k))
-`;
-
-const starters: Record<Language, string> = {
-  python3: python, pypy3: python,
-  cpp20: `#include <bits/stdc++.h>
-using namespace std;
-
-long long solve(const vector<int>& a, int k) {
-    // Return one result per case
-    return 0;
-}
-
-int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
-    int t;
-    cin >> t;
-    while (t--) {
-        int n, k;
-        cin >> n >> k;
-        vector<int> a(n);
-        for (int& x : a) cin >> x;
-        cout << solve(a, k) << '\\n';
-    }
-}
-`,
-  java21: `import java.util.*;
-
-public class Main {
-    static long solve(int[] a, int k) {
-        // Return one result per case
-        return 0L;
-    }
-
-    public static void main(String[] args) {
-        Scanner in = new Scanner(System.in);
-        int t = in.nextInt();
-        while (t-- > 0) {
-            int n = in.nextInt(), k = in.nextInt();
-            int[] a = new int[n];
-            for (int i = 0; i < n; i++) a[i] = in.nextInt();
-            System.out.println(solve(a, k));
-        }
-    }
-}
-`,
-  c: `#include <stdio.h>
-
-long long solve(int a[], int n, int k) {
-    // Return one result per case
-    return 0;
-}
-
-int main(void) {
-    int t;
-    scanf("%d", &t);
-    while (t--) {
-        int n, k, a[100000];
-        scanf("%d %d", &n, &k);
-        for (int i = 0; i < n; i++) scanf("%d", &a[i]);
-        printf("%lld\\n", solve(a, n, k));
-    }
-    return 0;
-}
-`
-};
-
 let loading: Promise<Engine> | undefined;
 export function preloadEditor() {
   if (!loading) loading = new Promise<Engine>((resolve, reject) => {
@@ -108,8 +34,8 @@ export function preloadEditor() {
   return loading;
 }
 
-export function Editor({room, language, locked, onReady, onChange}: {
-  room: string; language: Language; locked: boolean; onReady: () => void; onChange: (source:string) => void;
+export function Editor({room, language, locked, record, onReady, onChange}: {
+  room: string; language: Language; locked: boolean; record: boolean; onReady: () => void; onChange: (source:string, lang:Language, edits?:Operation[]) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Monaco.IStandaloneCodeEditor | null>(null);
@@ -144,15 +70,38 @@ export function Editor({room, language, locked, onReady, onChange}: {
     const model = window.CodeFightMonaco.editor.createModel(
       sessionStorage.getItem(key) ?? starters[language], languages[language][1]);
     instance.current.setModel(model);
-    onChange(model.getValue());
-    const sub = model.onDidChangeContent(() => {
-      onChange(model.getValue());
+    const host = container.current!;
+    let pasting = false;
+    let composing = false;
+    const paste = () => { pasting=true; setTimeout(()=>{pasting=false;},0); };
+    const start = () => {composing=true;};
+    const end = () => {composing=false;};
+    if (record) {
+      host.addEventListener("paste",paste,true);
+      host.addEventListener("compositionstart",start,true);
+      host.addEventListener("compositionend",end,true);
+    }
+    onChange(model.getValue(),language);
+    const sub = model.onDidChangeContent(event => {
+      const kind = event.isUndoing ? "UNDO" : event.isRedoing ? "REDO" :
+        pasting ? "PASTE" : composing ? "COMPOSE" : "EDIT";
+      // Monaco offsets address the old UTF-16 model. Apply highest offsets first.
+      const edits = record ? [...event.changes].sort((a,b)=>b.rangeOffset-a.rangeOffset) : [];
+      onChange(model.getValue(),language,edits.map(change=>({
+        kind,at:change.rangeOffset,remove:change.rangeLength,text:change.text,
+      })));
       if (model.getValueLength() <= 65536) sessionStorage.setItem(key, model.getValue());
       else sessionStorage.removeItem(key);
     });
     onReady();
-    return () => {sub.dispose(); model.dispose();};
-  }, [loaded, room, language, onReady, onChange]);
+    return () => {
+      host.removeEventListener("paste",paste,true);
+      host.removeEventListener("compositionstart",start,true);
+      host.removeEventListener("compositionend",end,true);
+      sub.dispose();
+      model.dispose();
+    };
+  }, [loaded, room, language, record, onReady, onChange]);
 
   useEffect(() => {instance.current?.updateOptions({readOnly:locked});}, [locked, loaded]);
 
