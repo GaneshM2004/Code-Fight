@@ -29,6 +29,31 @@ function Score({name, side, player, total}: {name:string; side:"left"|"right"; p
   </div>;
 }
 
+// The judge batches cases. Show the arguments and return value for one solve call at a time.
+function Examples({input,output,explanation,isText,hasK}:{
+  input:string; output:string; explanation?:string; isText:boolean; hasK:boolean;
+}) {
+  const [count,...lines] = input.trim().split(/\r?\n/);
+  const results = output.trim().split(/\r?\n/);
+  const notes = explanation?.split(" | ");
+  if (Number(count)!==results.length || lines.length!==2*results.length)
+    return <p>Examples unavailable for this problem.</p>;
+
+  return results.map((result,i)=>{
+    const [,k] = lines[2*i].trim().split(/\s+/);
+    const values = lines[2*i+1].trim();
+    const argument = isText ? 's = "' + values + '"' : "a = [" + values.split(/\s+/).join(", ") + "]";
+    return <article key={i} className="example" aria-label={"Example "+(i+1)}>
+      <h3>Example {i+1}</h3>
+      <dl>
+        <dt>Input</dt><dd>{argument}{hasK && ", k = "+k}</dd>
+        <dt>Output</dt><dd>{result.trim()}</dd>
+      </dl>
+      {notes?.[i] && <p className="worked">{notes[i]}</p>}
+    </article>;
+  });
+}
+
 function format(seconds:number) {
   return [Math.floor(seconds/60),seconds%60].map(x => String(x).padStart(2,"0")).join(":");
 }
@@ -182,23 +207,16 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
           <div className="statement">{problem ? <>
             <h1>{problem.title}</h1>
             <p>{problem.statement}</p>
-            <p className="solve-hint">Complete <code>solve</code> in the editor. The starter handles input and output.</p>
-            <div className="samples">
-              <div><h3>Sample input</h3><pre>{problem.input}</pre></div>
-              <div><h3>Output</h3><pre>{problem.output}</pre></div>
-            </div>
-            {problem.explanation && <>
-              <h3>Explanation</h3>
-              {problem.explanation.split(" | ").map((step,i) =>
-                <p className="worked" key={i}><b>Case {i+1}.</b> {step}</p>)}
-            </>}
+            <p className="solve-hint">Return one answer from <code>solve</code>. The starter calls it once per test case.</p>
+            <Examples input={problem.input} output={problem.output} explanation={problem.explanation}
+              isText={isText} hasK={hasK}/>
             <h3>Input format</h3>
             <p>The first line gives the number of test cases <code>T</code>. Each case starts with <code>n</code>
               {hasK && <> and <code>k</code></>}. The next line contains {isText ?
                 <>a string <code>s</code> of length <code>n</code></> :
                 <><code>n</code> space-separated integers</>}.</p>
             <h3>Output format</h3>
-            <p>Print one integer per test case on its own line. Use 64-bit integers for sums and counts.</p>
+            <p>The starter prints each returned integer on its own line. Use 64-bit integers for sums and counts.</p>
             <h3>Constraints</h3>
             {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
           </> : <><h1>Match found</h1><p>Waiting for both editors to load…</p></>}</div>

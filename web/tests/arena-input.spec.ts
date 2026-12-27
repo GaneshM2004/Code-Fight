@@ -90,6 +90,22 @@ for (const record of [false,true]) {
   });
 }
 
+test("each pair-distance example shows only its own input, answer and explanation",async ({page})=>{
+  await openDuel(page,false,{
+    title:"Kth Smallest Pair Distance",difficulty:"HARD",inputKind:"ARRAY_K",
+    statement:"Return the kth smallest pair distance.",
+    input:"2\n4 3\n1 6 1 3\n3 1\n4 4 9",output:"2\n0",
+    explanation:"The third distance is 2. | The equal values have distance 0.",
+    constraints:"1 <= k <= n(n-1)/2",
+  });
+  const first=page.getByRole("article",{name:"Example 1"});
+  const second=page.getByRole("article",{name:"Example 2"});
+  await expect(first.locator("dd")).toHaveText(["a = [1, 6, 1, 3], k = 3","2"]);
+  await expect(first.locator(".worked")).toHaveText("The third distance is 2.");
+  await expect(second.locator("dd")).toHaveText(["a = [4, 4, 9], k = 1","0"]);
+  await expect(second.locator(".worked")).toHaveText("The equal values have distance 0.");
+});
+
 test("subarray minimums uses a one-argument starter and explains the total",async ({page})=>{
   await openDuel(page,false,{
     title:"Sum of Subarray Minimums",difficulty:"HARD",inputKind:"ARRAY",
@@ -101,6 +117,7 @@ test("subarray minimums uses a one-argument starter and explains the total",asyn
   const code=()=>page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].getValue());
   await expect.poll(code).toContain("solve(const vector<int>& a)");
   await expect(page.getByText("Input format")).toBeVisible();
+  await expect(page.locator(".example dd")).toHaveText(["a = [3, 1, 2, 4]","17","a = [-2, -2]","-6"]);
   await expect(page.locator(".worked").first()).toContainText("10 + 4 + 2 + 1 = 17");
   await expect(page.locator(".statement")).not.toContainText(/\bk\b/);
   await page.getByLabel("Language").selectOption("python3");
@@ -116,8 +133,18 @@ test("string tasks read the word directly",async ({page})=>{
     constraints:"1 <= k <= 26",
   });
   await expect(page.locator(".statement")).toContainText("a string s of length n");
+  await expect(page.locator(".example dd")).toHaveText(['s = "abac", k = 2',"4"]);
   await page.getByLabel("Language").selectOption("python3");
   const code=()=>page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].getValue());
   await expect.poll(code).toContain("def solve(s, k):");
   expect(await code()).toContain("s = input().strip()");
+});
+
+test("string examples without k keep the input and output together",async ({page})=>{
+  await openDuel(page,false,{
+    title:"Letters for a Sign",difficulty:"EASY",inputKind:"STRING",
+    statement:"Count distinct letters.",constraints:"1 <= n <= 6000",
+    input:"2\n6\nbanana\n4\nzzzz",output:"3\n1",
+  });
+  await expect(page.locator(".example dd")).toHaveText(['s = "banana"',"3",'s = "zzzz"',"1"]);
 });

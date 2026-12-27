@@ -14,6 +14,7 @@ Code Fight is a real-time, two-player coding arena built with Java 21, Spring Bo
 | [4 · Private replay](https://github.com/GaneshM2004/Code-Fight/tree/milestone-4) | Scrub through your own edits and see whether an accepted solution earned Clean Solve. |
 | [5 · Problem catalog](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5) | Choose from three tiers, play 30 problems, and set the length of private duels. |
 | [5.1 · Duel refinements](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.1) | Play timed rounds by difficulty, read worked examples, and use starters tailored to each problem. |
+| [5.2 · Individual examples](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.2) | See the input, one expected output and the explanation together for each example. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 

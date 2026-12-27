@@ -41,13 +41,13 @@
 .statement h3 { font-size:15px; margin:22px 0 8px }
 .statement p { margin:0; line-height:1.65; color:#bfc1d2 }
 .statement .solve-hint { font-size:14px; margin-top:12px; color:#a5a9bd }
-.statement .worked + .worked { margin-top:10px }
-.statement .worked b { color:#e2e7fc }
 .statement code { color:#b5ff66 }
-.limit,.statement pre { font:13px/1.7 var(--mono); color:#cccfdf; white-space:pre-wrap; overflow-wrap:anywhere }
-.samples { display:grid; grid-template-columns:1.6fr 1fr; gap:10px }
-.samples div { display:flex; flex-direction:column }
-.samples pre { flex:1; border-radius:9px; border:1px solid #282a36; padding:12px; background:#0c0d15; margin:0; user-select:all }
+.limit,.example dd { font:13px/1.7 var(--mono); color:#cccfdf; overflow-wrap:anywhere }
+.example dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 16px; align-items:baseline; margin:0; padding:12px 14px; border:1px solid #282a36; border-radius:9px; background:#0c0d15 }
+.example dt { font-size:13px; font-weight:600; color:#a5a9bd }
+.example dd { margin:0; user-select:all }
+.example dd:last-child { color:var(--green); font-weight:700 }
+.example .worked { margin-top:8px; font-size:14px }
 .editor-wrap { flex:1; position:relative; background:#101119; min-height:0 }
 .code-host,.editor-loading,.countdown { position:absolute; inset:0 }
 .paste-warning[role=alert] {
