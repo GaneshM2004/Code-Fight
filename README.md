@@ -1,6 +1,6 @@
 # Code Fight
 
-Code Fight is a real-time, two-player coding arena built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle and a difficulty, then find an opponent or send a single-use private room link. When both Monaco editors load, a three-second countdown starts the round.
+Code Fight is a real-time coding arena for 1v1 duels and private races of up to eight players built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle and a difficulty, then find an opponent, send a single-use duel link or invite friends to a group race. When the players' Monaco editors load, a three-second countdown starts the round.
 
 **Local development only.** Use **Submit code** to compile and run C17, C++20, OpenJDK 21, CPython 3 or PyPy3 against the shared hidden batch. The first accepted submission by server order wins. Only the author can retrieve compiler diagnostics. See [judge operations](runner/README.md) for isolation, budgets, queue recovery and deployment limits.
 
@@ -15,6 +15,7 @@ Code Fight is a real-time, two-player coding arena built with Java 21, Spring Bo
 | [5 · Problem catalog](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5) | Choose from three tiers, play 30 problems, and set the length of private duels. |
 | [5.1 · Duel refinements](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.1) | Play timed rounds by difficulty, read worked examples, and use starters tailored to each problem. |
 | [5.2 · Individual examples](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.2) | See the input, one expected output and the explanation together for each example. |
+| [6 · Private group races](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6) | Invite 2–8 players, compare live standings and play a rematch in the same group. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -25,7 +26,7 @@ The first two snapshots were reconstructed when the project moved to GitHub and 
 | Easy | 10 minutes |
 | Medium | 30 minutes |
 | Hard | 60 minutes |
-| Any | Uses the chosen problem's difficulty once both players are ready |
+| Any | Uses the chosen problem's difficulty when the roster is ready |
 
 - **Find opponent** uses the automatic clock. Any accepts all tiers. Easy, Medium and Hard each match their own tier or Any. **Switch to Any** cancels a waiting ticket and joins the broader queue. A seat already reserved takes precedence.
 - **Create private room** defaults to **Auto**. Hosts may choose a fixed time of 10, 20, 30 or 60 minutes. Changing the tier restores Auto. The guest sees both settings before joining. The invite expires after ten minutes regardless of round length. The host must keep the tab open.
@@ -35,7 +36,17 @@ The first two snapshots were reconstructed when the project moved to GitHub and 
 
 The existing POST endpoints accept optional JSON. Send `{"difficulty":"MEDIUM"}` to `/api/queue`, or `{"difficulty":"HARD","minutes":30}` to `/api/invites`. Omitted settings default to `ANY` and an automatic clock. POST the invite token in the body of `/api/invites/preview` to check settings without consuming it. Keep the token out of query strings and logs.
 
-**Upgrading from Milestone 5** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies V6 automatically. Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
+## Private group races
+
+1. Choose **Group race**, enter a handle, select the difficulty and choose a limit of 2 to 8 players. **Create race** makes you the host. A race uses the difficulty clock, including when Any picks the problem.
+2. Open the race link in separate browser profiles. The default localhost link works on the same computer. Everyone needs a separate cookie. The local profile allows 12 guest entries per IP per 30 seconds. The default profile allows five. The link accepts new members for 15 minutes or until the group fills. Replacing or revoking a link invalidates it immediately. A new host can create a fresh link.
+3. Choose **Ready up**. The host can start with at least two ready members, including the host. Everyone else waits for the next round. Changing difficulty between rounds resets readiness. The server locks the roster before revealing the task. Editors have 30 seconds to connect.
+4. Watch the standings as submissions finish. An earlier pending submission can change a provisional place. The lowest accepted submission number wins, regardless of worker completion time. Solvers retain their places while other players keep coding. The race ends when all players have solved or withdrawn, or when time expires and the remaining verdicts arrive. Passing some tests earns no place.
+5. Refresh an active race to reconnect without resetting the timer. **Withdraw** cancels your outstanding attempt and gives up your place. **Back to race room** returns to the group after the result. Ready up again and use **Start rematch** to play another problem in the same room.
+
+The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster changes on a PostgreSQL room row. Active members keep their room alive. After 30 seconds without a heartbeat, another active member can take over as host in join order. A handoff revokes the old link. Offline members without active seats are cleaned up after two minutes. Empty rooms close. Set `ARENA_RACES_ENABLED=false` to pause new race admissions while existing rooms finish. The default is enabled.
+
+**Upgrading from Milestone 5.x** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies the [V7 migration](src/main/resources/db/migration/V7__private_races.sql) automatically. Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
 
 ## Run locally
 
@@ -59,13 +70,13 @@ From the project root, build the runner images once and again after changing the
 .\runner\build.ps1
 docker compose up -d --wait
 mvn.cmd package -DskipTests
-java -jar target/code-fight-0.5.1-SNAPSHOT.jar --spring.profiles.active=local
+java -jar target/code-fight-0.6.0-SNAPSHOT.jar --spring.profiles.active=local
 ```
 
 In a second terminal at the project root, start the execution worker after the API is running. Wait for the sandbox preflight message. The local API generates a shared credential in the ignored .local directory.
 
 ```powershell
-java -jar target/code-fight-0.5.1-SNAPSHOT.jar judge
+java -jar target/code-fight-0.6.0-SNAPSHOT.jar judge
 ```
 
 In a third terminal, start the lobby.
@@ -120,6 +131,10 @@ npm.cmd run test:e2e
 
 With no installed Chrome, use `npx.cmd playwright install chromium` and leave CHROME_CHANNEL unset. The tests run two browser profiles through random and private duel flows, forfeit, draft restoration, public progress, a deliberately dropped verdict and recovery on the next sync. They also verify Clean Solve, private replay access, scrubbing, recovery after reload and opt-out. The Java suite compares all 30 reference solvers against independent small-input checks on 1,000 random cases each. It verifies every published sample, tier exhaustion, mixed histories, single-task fallback, timing, replay policy, purge and queue recovery. With CHECK_SANDBOX enabled, all five real language starters run a correct window-sum solution on the same generated batch and verify input handling for arrays and strings with and without a parameter.
 
+The multiplayer tests check nine simultaneous join attempts for seven remaining seats, duplicate joins, queue exclusion, link revocation, host handoff, late arrivals, withdrawal, reverse verdict order, rematches and deadline settlement. The Chrome race test uses three browser profiles, a mobile viewport, a real solve and a reload.
+
+With CHECK_SANDBOX enabled, the eight-player test admits eight concurrent Python submissions for one problem. It runs pairs of jobs through the Docker pool and checks places against PostgreSQL submission ordinals. Two local runs took 4.48 and 4.66 seconds for all eight results. Each measurement covers service admission, Redis delivery, execution and settlement. It excludes HTTP, browser rendering and the standalone worker polling loop.
+
 ## Local operations and measurements
 
 Run the [read-only SQL dashboard](ops/overview.sql) against local Compose to inspect queue age, leases, per-language p95 verdict time, settlement order, resource use and replay storage.
@@ -147,12 +162,19 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 |---|---|---|
 | POST | `/guests` | Send `{"handle":"byte_ninja"}`. Sets a 2-hour session or keeps the existing valid guest. |
 | GET | `/lobby` | Own state and current ticket, host invite ID or paired room. |
+| GET | `/races` | Whether new races and admissions are enabled. |
+| POST | `/races` | Send `{"capacity":4,"difficulty":"EASY"}`. Returns the group ID and invite fragment. |
+| POST | `/races/preview` or `/races/join` | Send `{"token":"..."}` to inspect the race settings or join the group. |
+| POST | `/races/{id}/sync` | Refresh presence and return the current roster, round number, own active seat and previous results between rounds. |
+| POST | `/races/{id}/ready`, `/unready` or `/start` | Send the current round and difficulty, for example `{"round":0,"difficulty":"EASY"}`. Only the host can start. |
+| POST | `/races/{id}/difficulty` | Host sends the current round and the new difficulty between rounds. |
+| POST | `/races/{id}/rotate`, `/revoke` or `/leave` | Host can replace or revoke the current link. Members can leave between rounds, after solving or after withdrawing. |
 | POST | `/queue` | Enqueue or recover the current queue ticket. |
 | POST | `/queue/{ticket}/heartbeat` or `/queue/{ticket}/cancel` | Renew the 15-second lease or cancel only that ticket. |
 | POST | `/invites` | Create a 10-minute private invite. Returns its ID and URL fragment once. |
 | POST | `/invites/{id}/heartbeat` or `/invites/{id}/cancel` | Renew host readiness for 15 seconds or close the invite. |
 | POST | `/invites/redeem` | Send `{"token":"..."}` after extracting the fragment in the browser. |
-| POST | `/matches/{id}/leave` | Cancel before the start or forfeit while live. |
+| POST | `/matches/{id}/leave` | Cancel a duel before the start, forfeit a live duel or withdraw a race seat. |
 | GET (upgrade) | `/ws/{id}` | Authenticated WebSocket. Send plain text READY after editor initialization and SYNC to refresh. |
 | POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and UTF-8 source up to 64 KiB. |
 | GET | `/matches/{id}/submissions/{ordinal}` | Author-only compiler feedback, total CPU microseconds and peak phase memory in bytes. |
@@ -160,13 +182,13 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 | GET | `/matches/{id}/replay` | Own post-match events, policy version, badge and accepted sequence when available. |
 | GET | `/replays` | Recent recorded matches for the current guest. |
 
-Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five seconds while waiting. After PAIRED, lobby polling stops and a room socket takes over. The server derives the guest and seat from the cookie and match membership.
+Lobby states are IDLE, QUEUED, PAIRING, HOSTING, PAIRED and RACING. RACING returns a persistent raceId. Poll the group and use the match socket for the active round. Heartbeat every five seconds while waiting. After PAIRED, lobby polling stops and a room socket takes over. The server derives the guest and seat from the cookie and match membership.
 
 ## Round lifecycle
 
-- PREPARING waits up to two minutes for the first editor. The other has ten seconds after the first READY. Duplicate READY messages are safe.
+- In duels, PREPARING waits up to two minutes for the first editor. The other has ten seconds after the first READY. Duplicate READY messages are safe.
 - READY shares a database start timestamp and deadline. LIVE accepts one outstanding submission per player. Retries with the same request ID, language and source return the same ordinal.
-- SETTLING stops admission at the deadline or first accepted result. Earlier pending submissions still count. The smallest accepted server ordinal wins. FINISHED or VOID releases both seats in the same transaction.
+- Races stop admission at the deadline. Duels also stop at the first accepted result. SETTLING drains any earlier pending verdicts. The smallest accepted server ordinal wins. FINISHED or VOID releases all remaining seats in the same transaction. The outbox dispatches at most the first two outstanding jobs from each match to the worker pool.
 - [ProblemBank](src/main/java/dev/codefight/ProblemBank.java) deterministically generates ten cases from a server key, match ID and immutable problem revision. The database holds the manifest digest. The API compares each output record with the reference answer. The batch must exit successfully with exactly ten signed integer lines for acceptance. The cases, seed and oracle never enter the public [frame](src/main/java/dev/codefight/ArenaFrame.java).
 - [Rounds](src/main/java/dev/codefight/Rounds.java) locks the match for transitions. Replicas claim due timers using PostgreSQL row locks with SKIP LOCKED. After commit, [RoomTransport](src/main/java/dev/codefight/RoomTransport.java) advances the cached revision and publishes the public snapshot atomically through Redis. The browser discards older frames. Initial connection and four-second SYNC read PostgreSQL to cover missed Pub/Sub updates.
 
@@ -182,6 +204,6 @@ Lobby states are IDLE, QUEUED, PAIRING, HOSTING and PAIRED. Heartbeat every five
 
 The local profile uses a loopback-only API, local credentials and an HTTP-compatible cookie. For deployment omit the local profile and supply DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT and ARENA_ORIGIN (the exact HTTPS origin without a trailing slash). Set ARENA_CASE_KEY to a high-entropy secret of at least 32 characters, identical on all replicas. Avoid rotation during live rounds. Enable WebSocket upgrades on /api/ws/. Configure Redis credentials and TLS using Spring Data Redis properties. Use dedicated persistent Redis with no eviction. Restrict access to backing services.
 
-Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON on submission and replay routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The current entry budget is 5 sessions per IP per 30 seconds, with a separate 5 admissions per guest per 30 seconds.
+Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON on submission and replay routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The default entry budget is 5 sessions per IP per 30 seconds. The loopback development profile allows 12 to fit a full local race and retries. Admissions are limited separately to 5 per guest per 30 seconds.
 
 Use independent high-entropy ARENA_SOURCE_KEY and ARENA_WORKER_TOKEN secrets outside the local profile. Keep /internal/judge/ private. Public rollout requires a dedicated hardened execution environment, isolation validation and load tests.

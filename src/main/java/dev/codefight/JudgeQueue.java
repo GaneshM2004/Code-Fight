@@ -40,8 +40,12 @@ class JudgeQueue {
     @Transactional
     public void publish() {
         var due = db.queryForList("""
-                SELECT job_id FROM judge_outbox WHERE due_at<=now()
-                ORDER BY due_at LIMIT 16 FOR UPDATE SKIP LOCKED
+                SELECT q.job_id FROM judge_outbox q JOIN submission s ON s.id=q.job_id
+                WHERE q.due_at<=now() AND (
+                    SELECT count(*) FROM submission earlier WHERE earlier.match_id=s.match_id
+                    AND earlier.status='RUNNING' AND earlier.ordinal<s.ordinal
+                ) < 2
+                ORDER BY q.due_at,s.ordinal LIMIT 16 FOR UPDATE OF q SKIP LOCKED
                 """, UUID.class);
         for (UUID id : due) {
             redis.opsForStream().add(STREAM, java.util.Map.of("job", id.toString()));

@@ -64,7 +64,7 @@ class LobbyIT {
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
+        db.execute("TRUNCATE race_invite, race_member, race_room, replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
@@ -679,6 +679,203 @@ class LobbyIT {
                     """, Long.class, count);
             System.out.printf("Synthetic burst jobs=%d oldestMs=%d p95Ms=%d totalMs=%d%n",
                     count,oldest,p95,(System.nanoTime()-start)/1000000);
+        }
+    }
+
+    @Autowired RaceRooms races;
+
+    private RaceRooms.Snapshot command(UUID room,UUID guest,RaceRooms.Action action,int round) {
+        return races.update(room,guest,action,new RaceRooms.Command(round,"EASY"));
+    }
+
+    private UUID startRace(UUID room,List<UUID> players,int previous) {
+        players.forEach(g->command(room,g,RaceRooms.Action.ready,previous));
+        var state=command(room,players.getFirst(),RaceRooms.Action.start,previous);
+        var match=state.match();
+        assertThat(state.playing()).isTrue();
+        players.forEach(g->rounds.ready(match,g));
+        checkClock(views.read(match));
+        db.update("UPDATE arena_match SET starts_at=now()-interval '1 second' WHERE id=?",match);
+        rounds.tick(match);
+        jobs.heartbeat();
+        return match;
+    }
+
+    @Test
+    void raceCapacityAndInviteRotationAreSerialized() throws Exception {
+        var players=guests(10);
+        var host=players.getFirst();
+        var link=races.create(host,Difficulty.EASY,8);
+        String token=link.fragment().substring(6);
+        var calls=new ArrayList<Callable<Boolean>>();
+        for (var g:players.subList(1,10)) calls.add(()->{
+            try { races.join(g,token); return true; }
+            catch (LobbyFailure e) { assertThat(e.getMessage()).contains("full"); return false; }
+        });
+        assertThat(race(calls)).filteredOn(Boolean::booleanValue).hasSize(7);
+        assertThat(races.join(host,token).id()).isEqualTo(link.id());
+        assertThat(races.preview(token).members()).isEqualTo(8);
+        assertThatThrownBy(()->lobby.join(host)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->lobby.host(host)).isInstanceOf(LobbyFailure.class);
+        var next=command(link.id(),host,RaceRooms.Action.rotate,0);
+        assertThatThrownBy(()->races.preview(token)).isInstanceOf(LobbyFailure.class);
+        command(link.id(),host,RaceRooms.Action.revoke,0);
+        assertThatThrownBy(()->races.preview(next.fragment().substring(6))).isInstanceOf(LobbyFailure.class);
+        assertThat(next.members()).extracting(RaceRooms.Member::slot).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void hostTransferRequiresAbsenceAndRoomAdmissionExcludesQueue() throws Exception {
+        var p=guests(4);
+        var link=races.create(p.getFirst(),Difficulty.EASY,4);
+        var id=link.id();
+        var token=link.fragment().substring(6);
+        races.join(p.get(1),token);
+        races.join(p.get(2),token);
+        assertThatThrownBy(()->command(id,p.get(1),RaceRooms.Action.start,0)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->command(id,p.get(3),RaceRooms.Action.sync,0)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->command(id,p.getFirst(),RaceRooms.Action.start,0)).isInstanceOf(LobbyFailure.class);
+        var guest=p.get(3);
+        var attempts=race(List.<Callable<Boolean>>of(
+            ()->{try {lobby.join(guest);return true;} catch (LobbyFailure e){return false;}},
+            ()->{try {races.join(guest,token);return true;} catch (LobbyFailure e){return false;}}));
+        assertThat(attempts).containsExactlyInAnyOrder(true,false);
+        db.update("UPDATE race_member SET seen_at=now()-interval '31 seconds' WHERE guest_id=?",p.getFirst());
+        races.sweep();
+        var state=command(id,p.get(1),RaceRooms.Action.sync,0);
+        assertThat(state.members()).anyMatch(m->m.me() && m.host());
+        assertThat(state.linkExpiry()).isNull();
+        assertThatThrownBy(()->command(id,p.getFirst(),RaceRooms.Action.rotate,0)).isInstanceOf(LobbyFailure.class);
+    }
+
+    @Test
+    void reverseVerdictsWithdrawAndRematchWithLateArrival() throws Exception {
+        var p=guests(4);
+        var link=races.create(p.getFirst(),Difficulty.EASY,4);
+        var id=link.id();
+        for (var g:p.subList(1,3)) races.join(g,link.fragment().substring(6));
+        var match=startRace(id,p.subList(0,3),0);
+        races.join(p.getLast(),link.fragment().substring(6));
+        var late=command(id,p.getLast(),RaceRooms.Action.sync,1);
+        assertThat(late.playing()).isTrue();
+        assertThat(late.seat()).isNull();
+        assertThat(views.participant(match,p.getLast())).isFalse();
+        assertThatThrownBy(()->command(id,p.getFirst(),RaceRooms.Action.difficulty,1)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->rounds.submit(match,p.getLast(),request("python3","late"))).isInstanceOf(LobbyFailure.class);
+        for (var g:p.subList(0,3)) rounds.submit(match,g,request("python3","privateMarker"));
+        var one=take();
+        var two=take();
+        assertThat(jobs.take()).isNull();
+        assertThat(one.input()).isEqualTo(two.input());
+        var answer=correct(match);
+        assertThat(deliver(two,Judge.Signal.OUTPUT,answer)).isTrue();
+        var interim=views.read(match);
+        assertThat(interim.winner()).isNull();
+        assertThat(interim.players().get(1).provisional()).isTrue();
+        assertThatThrownBy(()->rounds.submit(match,p.get(1),request("c","try"))).isInstanceOf(LobbyFailure.class);
+        assertThat(json.writeValueAsString(interim)).doesNotContain("privateMarker","diagnostic","language","digest","source");
+        var three=take();
+        assertThat(deliver(one,Judge.Signal.OUTPUT,answer)).isTrue();
+        assertThat(views.read(match).phase()).isEqualTo("LIVE");
+        assertThat(views.read(match).winner()).isEqualTo(1);
+        rounds.leave(p.get(2),match);
+        assertThat(deliver(three,Judge.Signal.OUTPUT,answer)).isFalse();
+        var result=views.read(match);
+        assertThat(result.phase()).isEqualTo("FINISHED");
+        assertThat(result.players().get(1).place()).isEqualTo(2);
+        assertThat(result.players().get(2).withdrawn()).isTrue();
+        assertThat(activeSeats()).isZero();
+        var again=startRace(id,p,1);
+        assertThat(again).isNotEqualTo(match);
+        assertThat(views.read(again).players()).hasSize(4);
+        assertThat(views.read(again).problem().title()).isNotEqualTo(result.problem().title());
+        assertThatThrownBy(()->command(id,p.getFirst(),RaceRooms.Action.ready,1)).isInstanceOf(LobbyFailure.class);
+    }
+
+    @Test
+    void solvedHostCanLeaveWithoutLosingFirstPlace() {
+        var p=guests(2);
+        var link=races.create(p.getFirst(),Difficulty.EASY,2);
+        races.join(p.getLast(),link.fragment().substring(6));
+        var match=startRace(link.id(),p,0);
+        assertThatThrownBy(()->command(link.id(),p.getFirst(),RaceRooms.Action.leave,1)).isInstanceOf(LobbyFailure.class);
+        rounds.submit(match,p.getFirst(),request("c","solver"));
+        deliver(take(),Judge.Signal.OUTPUT,correct(match));
+        command(link.id(),p.getFirst(),RaceRooms.Action.leave,1);
+        assertThat(activeSeats()).isOne();
+        assertThat(command(link.id(),p.getLast(),RaceRooms.Action.sync,1).members().getFirst().host()).isTrue();
+        lobby.join(p.getFirst());
+        rounds.leave(p.getLast(),match);
+        assertThat(views.read(match).winner()).isEqualTo(1);
+    }
+
+    @Test
+    void raceDeadlineDrainsPendingVerdictsAndNeverAwardsPassCounts() {
+        var p=guests(2);
+        var link=races.create(p.getFirst(),Difficulty.EASY,2);
+        races.join(p.getLast(),link.fragment().substring(6));
+        var id=startRace(link.id(),p,0);
+        rounds.submit(id,p.getFirst(),request("python3","partial"));
+        var task=take();
+        db.update("UPDATE arena_match SET deadline=now() WHERE id=?",id);
+        rounds.tick(id);
+        assertThat(views.read(id).phase()).isEqualTo("SETTLING");
+        assertThatThrownBy(()->rounds.submit(id,p.getLast(),request("c","late"))).isInstanceOf(LobbyFailure.class);
+        assertThat(deliver(task,Judge.Signal.OUTPUT,correct(id).lines().findFirst().orElseThrow())).isTrue();
+        var frame=views.read(id);
+        assertThat(frame.players().getFirst().passed()).isEqualTo(1);
+        assertThat(frame.reason()).isEqualTo("NO_SOLVES");
+        assertThat(frame.winner()).isNull();
+        var again=startRace(link.id(),p,1);
+        rounds.leave(p.getFirst(),again);
+        assertThat(views.read(again).phase()).isEqualTo("LIVE");
+        rounds.leave(p.getLast(),again);
+        assertThat(views.read(again).winner()).isNull();
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="CHECK_SANDBOX",matches="1")
+    void eightRacersSubmitTogetherThroughRealPythonSandboxes() throws Exception {
+        var players=guests(8);
+        var link=races.create(players.getFirst(),Difficulty.EASY,8);
+        for (var guest:players.subList(1,8)) races.join(guest,link.fragment().substring(6));
+        db.update("UPDATE problem_revision SET published=false WHERE published AND generator_ref<>'ABOVE'");
+        try (var pool=new DockerPool()) {
+            var match=startRace(link.id(),players,0);
+            String source="""
+                    for _ in range(int(input())):
+                        n,k=map(int,input().split())
+                        print(sum(x>k for x in map(int,input().split())))
+                    """;
+            List<Callable<Rounds.Receipt>> calls=new ArrayList<>();
+            for (var guest:players) calls.add(()->rounds.submit(match,guest,request("python3",source)));
+            long start=System.nanoTime();
+            assertThat(race(calls)).extracting(Rounds.Receipt::ordinal).doesNotHaveDuplicates();
+            for (int i=0;i<4;i++) {
+                var pair=List.of(take(),take());
+                assertThat(jobs.take()).isNull();
+                List<Callable<Boolean>> judges=new ArrayList<>();
+                for (var task:pair) judges.add(()->{
+                    var result=pool.execute(task.language(),task.source(),task.input(),ignored->{});
+                    assertThat(result.status()).isEqualTo(Judge.Signal.OUTPUT);
+                    var recorded=rounds.report(new Judge.Report(task.id(),task.lease(),task.entry(),"docker-test",result));
+                    jobs.acknowledge(task.entry());
+                    return recorded;
+                });
+                assertThat(race(judges)).containsOnly(true);
+            }
+            var frame=views.read(match);
+            assertThat(frame.phase()).isEqualTo("FINISHED");
+            assertThat(frame.players()).hasSize(8).allSatisfy(p->{
+                assertThat(p.status()).isEqualTo("AC");
+                assertThat(p.place().longValue()).isEqualTo(p.ordinal());
+                assertThat(p.provisional()).isFalse();
+            });
+            assertThat(frame.winner()).isEqualTo(frame.players().stream()
+                    .filter(p->p.ordinal()==1).findFirst().orElseThrow().seat());
+            System.out.printf("Eight-player Docker burst %d ms%n",(System.nanoTime()-start)/1_000_000);
+        } finally {
+            db.update("UPDATE problem_revision SET published=true WHERE explanation IS NOT NULL");
         }
     }
 

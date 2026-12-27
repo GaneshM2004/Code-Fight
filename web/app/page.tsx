@@ -7,10 +7,11 @@ import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
 import { preloadEditor } from "./editor";
 
-const tiers = { ANY:"Any", EASY:"Easy", MEDIUM:"Medium", HARD:"Hard" };
-type Tier = keyof typeof tiers;
-const duration = { ANY:"10–60 min", EASY:"10 min", MEDIUM:"30 min", HARD:"60 min" };
-type Settings = { difficulty:Tier; minutes?:number | null };
+import { ApiError, request, tiers, duration, type Tier } from "./api";
+import { RaceRoom, saveRaceLink } from "./race-room";
+import "./race.css";
+
+type Settings = { difficulty:Tier; minutes?:number | null; capacity?:number; members?:number; playing?:boolean };
 
 function RoundSettings({ settings }: { settings:Settings }) {
   return <p className="round-settings">{tiers[settings.difficulty]} difficulty · {settings.minutes ? settings.minutes+" min" : duration[settings.difficulty]}</p>;
@@ -19,30 +20,13 @@ function RoundSettings({ settings }: { settings:Settings }) {
 type View = {
   settings?: Settings;
   handle: string;
-  state: "IDLE" | "QUEUED" | "PAIRING" | "HOSTING" | "PAIRED";
+  state: "IDLE" | "QUEUED" | "PAIRING" | "HOSTING" | "PAIRED" | "RACING";
+  raceId?: string;
   ticket?: string;
   inviteId?: string;
   match?: { id: string; mode: "RANDOM" | "PRIVATE"; seat: number; opponent: string };
 };
 type Link = { inviteId: string; fragment: string };
-
-class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
-}
-
-async function request<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Code-Fight": "1", "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(8000),
-    cache: "no-store",
-  });
-  if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.detail ?? "Could not connect to the lobby.");
-  return data as T;
-}
 
 function RivalSearch({pairing}:{pairing:boolean}) {
   const [paused,setPaused] = useState(false);
@@ -82,6 +66,9 @@ export default function Home() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [handle, setHandle] = useState("");
+  const [group,setGroup] = useState(false);
+  const [racesEnabled,setRacesEnabled] = useState(false);
+  const [capacity,setCapacity] = useState(4);
   const [incoming, setIncoming] = useState("");
   const [difficulty, setDifficulty] = useState<Tier>("ANY");
   const [minutes, setMinutes] = useState(0);
@@ -94,18 +81,21 @@ export default function Home() {
   const generation = useRef(0);
   const state = view?.state ?? "IDLE";
   const idle = state === "IDLE";
-  const paired = state === "PAIRED";
+  const paired = state === "PAIRED" || state === "RACING";
   const hosting = state === "HOSTING";
   const share = link && link.inviteId === view?.inviteId ? window.location.origin + "/" + link.fragment : "";
 
   useEffect(() => {
     setRecord(sessionStorage.getItem("replayOptIn")==="yes");
     void preloadEditor().catch(() => {});
+    void request<boolean>("races").then(enabled=>setRacesEnabled(enabled===true)).catch(()=>{});
     function readInvite() {
-      const code = new URLSearchParams(window.location.hash.slice(1)).get("invite");
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      const code = params.get("race") || params.get("invite");
       if (!code) return;
       history.replaceState(history.state, "", "/");
       if (/^[a-zA-Z0-9_-]{43}$/.test(code)) {
+        setGroup(!!params.get("race"));
         setPreview(null);
         setIncoming(code);
         setMessage("");
@@ -121,13 +111,13 @@ export default function Home() {
   useEffect(() => {
     if (!incoming) return;
     let active = true;
-    request<Settings>("invites/preview", { token:incoming })
+    request<Settings>(group ? "races/preview" : "invites/preview", { token:incoming })
       .then(settings => { if (active) setPreview(settings); })
       .catch(error => {
         if (active) setMessage(error instanceof ApiError ? error.message : "Could not load room settings.");
       });
     return () => { active = false; };
-  }, [incoming, previewAttempt]);
+  }, [incoming, previewAttempt, group]);
 
   // One poll at a time. Invalidate any outstanding response before a user action.
   useEffect(() => {
@@ -174,13 +164,18 @@ export default function Home() {
   }
 
   async function act(path: string, switchToAny = false) {
-    if (pending || (path === "invites/redeem" && !preview) || (!view && !input.current?.reportValidity())) return;
+    if (pending || (incoming && !preview && idle) || (!view && !input.current?.reportValidity())) return;
     generation.current++;
     setPending(true);
     setMessage("");
     try {
       if (!view) await request("guests", { handle });
-      if (path === "invites") {
+      if (path==="races" || path==="races/join") {
+        const ticket=await request<{id:string;fragment?:string}>(path,incoming ? {token:incoming} : {difficulty,capacity});
+        if (ticket.fragment) saveRaceLink(ticket.id,ticket.fragment);
+        setIncoming("");
+        setView(await request<View>("lobby"));
+      } else if (path === "invites") {
         const created = await request<Link>("invites", { difficulty, minutes:minutes || undefined });
         setLink(created);
         sessionStorage.setItem("host", JSON.stringify(created));
@@ -211,6 +206,11 @@ export default function Home() {
     input.current?.focus();
   }
 
+  if (view?.state==="RACING" && view.raceId) {
+    return <RaceRoom key={view.raceId} id={view.raceId} handle={view.handle} record={record}
+      exit={()=>{ setIncoming(""); setMessage(""); setGroup(false); setView(null); }}/>;
+  }
+
   if (paired && view?.match) {
     return <Arena record={record} key={view.match.id} room={view.match} handle={view.handle}
       post={path => request(path, {})} submit={(path, body) => request(path, body)}
@@ -222,7 +222,7 @@ export default function Home() {
   }
 
   const title = hosting ? "Room ready" : !idle ? "Finding rival" :
-    incoming ? "Join a duel" : "Enter the arena";
+    group ? incoming ? "Join a race" : "Host a race" : incoming ? "Join a duel" : "Enter the arena";
 
   return <div className="shell">
     <header>
@@ -232,9 +232,13 @@ export default function Home() {
     <main>
       <Scenery />
       <section className="panel" aria-label="Matchmaking">
-        <div className="kicker"><i /> 1v1 coding duel <i /></div>
+        <div className="kicker"><i /> {group && idle ? "Private group race" : "1v1 coding duel"} <i /></div>
         <h1 aria-live="polite">{title}</h1>
-        {idle ? <form onSubmit={e => {e.preventDefault(); void act(incoming ? "invites/redeem" : "queue");}}>
+        {idle ? <form onSubmit={e => {e.preventDefault(); void act(group ? incoming ? "races/join" : "races" : incoming ? "invites/redeem" : "queue");}}>
+          {!incoming && racesEnabled && <div className="mode-switch" role="group" aria-label="Game mode">
+            <button type="button" disabled={pending} aria-pressed={!group} onClick={()=>setGroup(false)}>1v1 duel</button>
+            <button type="button" disabled={pending} aria-pressed={group} onClick={()=>setGroup(true)}>Group race</button>
+          </div>}
           <label htmlFor="handle">Your handle</label>
           <div className="field">
             <UserRound size={18}/>
@@ -244,24 +248,32 @@ export default function Home() {
               onChange={e => setHandle(e.target.value)} />
             {!view && <button type="button" aria-label="Random handle" title="Random handle" onClick={randomize}><Dices size={19} /></button>}
           </div>
-          {incoming ? preview ? <RoundSettings settings={preview}/> : message ?
+          {incoming ? preview ? <>
+            <RoundSettings settings={preview}/>
+            {group && <p>{preview.members}/{preview.capacity} seats filled{preview.playing && " · Join the next round"}</p>}
+          </> : message ?
             <button className="action" type="button" onClick={() => {
               setMessage("");
               setPreviewAttempt(n => n+1);
             }}>Retry preview</button> : <p>Checking room settings…</p>
           : <fieldset className="tiers" disabled={pending}>
-              <legend>Difficulty <span>Quick duel · {duration[difficulty]}</span></legend>
+              <legend>Difficulty <span>{group ? "Race" : "Quick duel"} · {duration[difficulty]}</span></legend>
               <div>{(Object.keys(tiers) as Tier[]).map(tier =>
                 <button type="button" key={tier} aria-pressed={difficulty===tier}
                   onClick={()=>{setDifficulty(tier);setMinutes(0);}} aria-label={tiers[tier]}>
                   {tiers[tier]}<span>{tier==="ANY" ? "Mixed" : duration[tier]}</span>
                 </button>)}</div>
             </fieldset>}
+          {group && !incoming && <label className="race-capacity">Player limit
+            <select value={capacity} disabled={pending} onChange={e=>setCapacity(Number(e.target.value))}>
+              {[2,3,4,5,6,7,8].map(n=><option key={n} value={n}>{n} players</option>)}
+            </select>
+          </label>}
           <button className="action primary" disabled={pending || online !== true || (!!incoming && !preview)}>
-            <Swords size={20}/>{incoming ? "Join private room" : "Find opponent"}
+            <Swords size={20}/>{group ? incoming ? "Join race" : "Create race" : incoming ? "Join private room" : "Find opponent"}
           </button>
-          {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setMessage(""); }}>Back to lobby</button>
-            : <div className="private-actions">
+          {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setGroup(false); setMessage(""); }}>Back to lobby</button>
+            : group ? null : <div className="private-actions">
               <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
                 <Link2 size={20}/> Create private room
               </button>
@@ -305,12 +317,13 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.5</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.6</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours. Joining or waiting for a duel renews a session that would expire too soon.</p>
       <p>Select a difficulty or choose Any to match across tiers. Easy rounds last 10 minutes, Medium rounds 30 minutes and Hard rounds 60 minutes. Any uses the selected problem’s time limit. Private rooms use the same limits on Auto. Hosts can also set a fixed timer. Links expire after ten minutes. Keep this tab open to stay available.</p>
+      <p>Group races support 2 to 8 friends. Share the 15-minute link, mark yourself ready and let the host start. The first correct submission wins. Everyone else can finish until time runs out.</p>
       <p>When both editors load, a countdown starts your duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
       <p>Type your solution in the editor. Pasting and dropping code are disabled in every duel.</p>
       <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>

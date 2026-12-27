@@ -226,3 +226,68 @@ test("incompatible searches wait until a player switches to Any", async ({page,b
   await page.getByText("Confirm leave").click();
   await rival.close();
 });
+
+test("three friends race, reconnect, solve, withdraw and start a rematch",async ({page,browser})=>{
+  test.setTimeout(110000);
+  page.setDefaultTimeout(12000);
+  const second=await browser.newPage();
+  const third=await browser.newPage({viewport:{width:390,height:844}});
+  try {
+    second.setDefaultTimeout(12000);
+    third.setDefaultTimeout(12000);
+    await enter(page,"sprinter");
+    await page.getByRole("button",{name:"Group race"}).click();
+    await page.getByRole("button",{name:"Easy",exact:true}).click();
+    await page.getByLabel("Player limit").selectOption("3");
+    await page.getByRole("button",{name:"Create race"}).click();
+    const link=await page.getByLabel("Race link").inputValue();
+    expect(link).toContain("/#race=");
+    await expect(page.getByRole("button",{name:"Start race"})).toBeDisabled();
+    for (const [guest,name] of [[second,"runner"],[third,"chaser"]] as const) {
+      await enter(guest,name,link);
+      expect(guest.url()).not.toContain("#race");
+      await guest.getByRole("button",{name:"Join race"}).click();
+      await guest.getByRole("button",{name:"Ready up"}).click();
+    }
+    await expect(page.locator(".race-roster li")).toHaveCount(3);
+    await expect(third.locator(".race-roster li")).toHaveCount(3);
+    expect(await third.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await page.getByRole("button",{name:"Ready up"}).click();
+    await page.getByRole("button",{name:"Start race"}).click();
+    for (const guest of [page,second,third]) {
+      await expect(guest.locator(".clock")).toHaveAttribute("data-phase","LIVE",{timeout:30000});
+      await expect(guest.locator(".race-board [role=listitem]")).toHaveCount(3);
+      await expect(guest.locator(".statement h1")).toHaveText(await page.locator(".statement h1").innerText());
+    }
+
+    const title=await page.locator(".statement h1").innerText();
+    await page.getByLabel("Language").selectOption("python3");
+    await expect(page.locator(".view-lines").first()).toContainText("def solve");
+    const draft=await page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].getValue());
+    await replaceCode(page,draft.replace("return 0","return "+await easyAnswer(page)));
+    await page.getByRole("button",{name:"Submit code"}).click();
+    await expect(second.locator(".race-board [role=listitem]").first()).toContainText("Solved",{timeout:15000});
+    await expect(second.getByRole("button",{name:"Submit code"})).toBeEnabled();
+    await second.reload();
+    await expect(second.locator(".race-board [role=listitem]").first()).toContainText("sprinter",{timeout:12000});
+    await expect(second.locator(".race-board [role=listitem]").first()).toContainText("#1");
+    for (const guest of [second,third]) {
+      await guest.getByRole("button",{name:"Withdraw"}).click();
+      await guest.getByRole("button",{name:"Confirm leave"}).click();
+      await expect(guest.locator(".race-roster")).toBeVisible();
+    }
+    await expect(page.getByText("You win!")).toBeVisible({timeout:10000});
+    await page.getByRole("button",{name:"Back to race room"}).click();
+    for (const guest of [page,second]) await guest.getByRole("button",{name:"Ready up"}).click();
+    await page.getByRole("button",{name:"Start rematch"}).click();
+    await expect(page.locator(".clock")).toHaveAttribute("data-phase","LIVE",{timeout:22000});
+    await expect(page.locator(".statement h1")).not.toHaveText(title);
+    await expect(page.locator(".race-board [role=listitem]")).toHaveCount(2);
+    await expect(third.getByText(/Round 2 is underway/)).toBeVisible();
+    await third.getByRole("button",{name:"Leave group"}).click();
+    await expect(third.getByText("Find opponent")).toBeVisible();
+  } finally {
+    await second.close();
+    await third.close();
+  }
+});

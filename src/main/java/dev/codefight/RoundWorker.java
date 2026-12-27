@@ -14,10 +14,16 @@ class RoundWorker {
     private final JdbcTemplate db;
     private final Rounds rounds;
 
-    RoundWorker(JdbcTemplate db, Rounds rounds) {
+    private final RaceRooms races;
+
+    RoundWorker(JdbcTemplate db, Rounds rounds, RaceRooms races) {
+        this.races = races;
         this.db = db;
         this.rounds = rounds;
     }
+
+    @Scheduled(fixedDelay=5000)
+    void cleanRooms() { races.sweep(); }
 
     // Timers live in PostgreSQL so another replica can take over after a crash.
     @Scheduled(fixedDelay = 75)

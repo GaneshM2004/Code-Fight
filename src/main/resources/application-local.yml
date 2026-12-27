@@ -5,3 +5,5 @@ arena:
   case-key: ${ARENA_CASE_KEY:local-only-mock-judge-case-key-change-me}
   origin: ${ARENA_ORIGIN:http://localhost:3000}
   secure-cookie: false
+  # Local browser profiles share the same loopback IP. Allow a full race plus retries.
+  entry-burst: 12

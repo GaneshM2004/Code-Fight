@@ -101,7 +101,10 @@ class ReplayStore {
 
     List<Summary> history(UUID guest) {
         return db.query("""
-                SELECT m.id,p.title,m.ended_at,CASE WHEN m.phase='VOID' THEN 'Void' WHEN m.winner IS NULL THEN 'Draw'
+                SELECT m.id,p.title,m.ended_at,CASE WHEN m.phase='VOID' THEN 'Void'
+                  WHEN s.withdrawn THEN 'Withdrew'
+                  WHEN m.race_id IS NOT NULL AND m.winner IS NULL THEN 'No winner'
+                  WHEN m.winner IS NULL THEN 'Draw'
                   WHEN m.winner=s.seat_no THEN 'Win' ELSE 'Loss' END
                 FROM seat s JOIN arena_match m ON m.id=s.match_id JOIN problem_revision p ON p.id=m.problem_id
                 WHERE s.guest_id=? AND s.released_at IS NOT NULL AND m.ended_at>now()-interval '2 hours'

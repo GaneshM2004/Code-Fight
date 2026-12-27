@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +32,10 @@ class LobbyApi {
     private final RateLimiter limits;
     private final Lobby lobby;
 
-    LobbyApi(Sessions sessions, RateLimiter limits, Lobby lobby) {
+    private final int entryBurst;
+
+    LobbyApi(Sessions sessions, RateLimiter limits, Lobby lobby, @Value("${arena.entry-burst:5}") int entryBurst) {
+        this.entryBurst = entryBurst;
         this.sessions = sessions;
         this.limits = limits;
         this.lobby = lobby;
@@ -41,7 +45,8 @@ class LobbyApi {
     ResponseEntity<Void> enter(@Valid @RequestBody NewGuest body, HttpServletRequest request,
                                @CookieValue(name = COOKIE, required = false) String token) {
         if (sessions.find(token).isPresent()) return ResponseEntity.noContent().build();
-        limits.require("enter:" + request.getRemoteAddr());
+        if (!limits.allow("enter:" + request.getRemoteAddr(),entryBurst,30))
+            throw new LobbyFailure(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Too many new guests. Try again shortly.");
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, sessions.create(body.handle()).toString()).build();
     }

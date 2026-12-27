@@ -35,16 +35,16 @@ class Rounds {
     }
 
     record Receipt(long ordinal) {}
-    private record Round(String phase, String problem, byte[] digest, Timestamp starts, Timestamp deadline) {
+    private record Round(String phase, String problem, byte[] digest, Timestamp starts, Timestamp deadline, boolean race) {
         boolean terminal() { return phase.equals("VOID") || phase.equals("FINISHED"); }
     }
 
     private Round lock(UUID id) {
         var rows = db.query("""
-                SELECT phase,problem_id,manifest_digest,starts_at,deadline
+                SELECT phase,problem_id,manifest_digest,starts_at,deadline,race_id IS NOT NULL
                 FROM arena_match WHERE id=? FOR UPDATE
                 """, (rs, i) -> new Round(rs.getString(1), rs.getString(2), rs.getBytes(3),
-                rs.getTimestamp(4), rs.getTimestamp(5)), id);
+                rs.getTimestamp(4), rs.getTimestamp(5), rs.getBoolean(6)), id);
         if (rows.isEmpty()) throw missing();
         return rows.getFirst();
     }
@@ -75,11 +75,18 @@ class Rounds {
         var room = lock(id);
         int number = seat(id, guest);
         if (!room.phase.equals("PREPARING")) return;
-        if (db.update("UPDATE seat SET ready=true WHERE match_id=? AND seat_no=? AND NOT ready",
+        if (db.update("UPDATE seat SET ready=true WHERE match_id=? AND seat_no=? AND NOT withdrawn AND NOT ready",
                 id, number) == 0) return;
-        int count = db.queryForObject("SELECT count(*) FROM seat WHERE match_id=? AND ready", Integer.class, id);
-        if (count == 1) {
-            db.update("UPDATE arena_match SET wake_at=clock_timestamp()+interval '10 seconds' WHERE id=?", id);
+        prepare(id,room);
+    }
+
+    private void prepare(UUID id, Round room) {
+        boolean waiting = Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT FROM seat WHERE match_id=? AND NOT withdrawn AND NOT ready)
+                """,Boolean.class,id));
+        if (waiting) {
+            if (!room.race)
+                db.update("UPDATE arena_match SET wake_at=clock_timestamp()+interval '10 seconds' WHERE id=?", id);
         } else {
             var problem = problems.choose(id, db);
             var manifest = cases(id, problem);
@@ -116,6 +123,12 @@ class Rounds {
             return new Receipt(rs.getLong(1));
         }, id, number, request.requestId());
         if (!previous.isEmpty()) return previous.getFirst();
+        if (room.race && Boolean.TRUE.equals(db.queryForObject("""
+                SELECT withdrawn OR EXISTS(SELECT FROM submission a WHERE a.match_id=s.match_id
+                      AND a.seat_no=s.seat_no AND a.status='AC')
+                FROM seat s WHERE match_id=? AND seat_no=?
+                """,Boolean.class,id,number)))
+            throw new LobbyFailure(CONFLICT,"Your race is over");
         Timestamp now = clock();
         if (!room.phase.equals("LIVE") || now.before(room.starts) || !now.before(room.deadline))
             throw new LobbyFailure(CONFLICT, "Round is not accepting submissions");
@@ -252,6 +265,10 @@ class Rounds {
                 SELECT CASE WHEN status='AC' THEN seat_no ELSE 0 END FROM submission
                 WHERE match_id=? AND status IN ('AC','RUNNING') ORDER BY ordinal
                 """, Integer.class, id);
+        if (room.race) {
+            settleRace(id,room,now,dirty,contenders);
+            return;
+        }
         boolean accepted = contenders.stream().anyMatch(n -> n > 0);
         if (accepted && contenders.getFirst() > 0) {
             end(id, contenders.getFirst(), "SOLVED", false);
@@ -267,12 +284,58 @@ class Rounds {
         }
     }
 
+    private void settleRace(UUID id, Round room, Timestamp now, boolean dirty, List<Integer> contenders) {
+        boolean pending = contenders.contains(0);
+        boolean expired = !now.before(room.deadline);
+        Integer winner = contenders.isEmpty() || contenders.getFirst()==0 ? null : contenders.getFirst();
+        if (!pending && (expired || contenders.size()==remaining(id))) {
+            end(id,winner,winner==null ? "NO_SOLVES" : "SOLVED",false);
+            return;
+        }
+        String phase = expired ? "SETTLING" : "LIVE";
+        db.update("""
+                UPDATE arena_match SET phase=?,winner=?,wake_at=CASE WHEN ?
+                    THEN clock_timestamp()+interval '1 second' ELSE deadline END WHERE id=?
+                """,phase,winner,pending,id);
+        if (dirty || !room.phase.equals(phase)) changed(id);
+    }
+
+    private int remaining(UUID id) {
+        return db.queryForObject("SELECT count(*) FROM seat WHERE match_id=? AND NOT withdrawn",Integer.class,id);
+    }
+
+    private void withdraw(UUID id, int number, Round room) {
+        if (Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT FROM submission WHERE match_id=? AND seat_no=? AND status='AC')
+                """,Boolean.class,id,number))) throw new LobbyFailure(CONFLICT,"Your place is already recorded");
+        if (db.update("""
+                UPDATE seat SET withdrawn=true,released_at=clock_timestamp()
+                WHERE match_id=? AND seat_no=? AND NOT withdrawn
+                """,id,number)==0) return;
+        db.update("""
+                DELETE FROM judge_outbox WHERE job_id IN (
+                    SELECT id FROM submission WHERE match_id=? AND seat_no=?)
+                """,id,number);
+        db.update("""
+                UPDATE submission SET status='CANCELED',source_enc=NULL,lease=NULL,lease_until=NULL,
+                    finished_at=clock_timestamp() WHERE match_id=? AND seat_no=? AND status='RUNNING'
+                """,id,number);
+        if (room.phase.equals("LIVE")) settle(id,room,clock(),true);
+        else if (remaining(id)<2) end(id,null,"LEFT",true);
+        else if (room.phase.equals("PREPARING")) prepare(id,room);
+        else changed(id);
+    }
+
     void leave(UUID guest, UUID id) {
         var room = lock(id);
         int number = seat(id, guest);
         if (room.terminal()) return;
         if (room.phase.equals("SETTLING") || room.deadline != null && !clock().before(room.deadline))
             throw new LobbyFailure(CONFLICT, "Waiting for the last verdict");
+        if (room.race) {
+            withdraw(id,number,room);
+            return;
+        }
         if (room.phase.equals("LIVE")) end(id, 3 - number, "FORFEIT", false);
         else end(id, null, "LEFT", true);
     }
@@ -286,7 +349,7 @@ class Rounds {
                 UPDATE submission SET status=?,source_enc=NULL,lease=NULL,lease_until=NULL,finished_at=clock_timestamp()
                 WHERE match_id=? AND status='RUNNING'
                 """, "JUDGE_ERROR".equals(reason) ? "ERROR" : "CANCELED",id);
-        db.update("UPDATE seat SET released_at=clock_timestamp() WHERE match_id=?", id);
+        db.update("UPDATE seat SET released_at=clock_timestamp() WHERE match_id=? AND released_at IS NULL", id);
         changed(id);
     }
 }

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { InputKind } from "./editor";
 
-export type Room = { id:string; mode:"RANDOM" | "PRIVATE"; seat:number; opponent:string };
-export type Player = { seat:number; handle:string; ready:boolean; ordinal?:number; passed:number; status?:string };
+export type Room = { id:string; mode:"RANDOM" | "PRIVATE" | "RACE"; seat:number; opponent:string };
+export type Player = { seat:number; handle:string; ready:boolean; ordinal?:number; passed:number; status?:string; place?:number; provisional?:boolean; withdrawn?:boolean };
 type Frame = {
   id:string; revision:number; serverTime:number;
   phase:"PREPARING"|"READY"|"LIVE"|"SETTLING"|"FINISHED"|"VOID";

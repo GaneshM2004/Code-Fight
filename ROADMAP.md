@@ -1,6 +1,6 @@
 # Code Fight · Roadmap after Milestone 4
 
-**Milestone 5 is implemented. Milestones 6 and 7 are proposals.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
+**Milestones 5 and 6 are implemented. Milestone 7 is planned.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
 
 | Lobby choice | Players | Editor and scoring | Communication |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Create room → choose difficulty and capacity → invite friends → ready chec
 
 Extend the Spring application with PostgreSQL room, membership and invite records. Store membership separately from round seats. Keep room activity (race or practice) separate from how participants entered (random or private). Enforce capacity under a room row lock and retain the unique active-match constraint. Guard against simultaneous queue and room admission. Upgrade the current two-seat constraint in a new Flyway migration and validate per-mode limits transactionally.
 
-[The lobby](src/main/java/dev/codefight/Lobby.java) currently returns a single opponent. [Rounds](src/main/java/dev/codefight/Rounds.java) starts after two ready players and ends a duel on the first settled acceptance. Split duel and race rules before expanding the roster. Add a participant list and standings view without breaking existing duel clients. Reuse the private judge pipeline and revisioned public frames. Give each player one pending job and bound each room's share of worker capacity.
+[The lobby](src/main/java/dev/codefight/Lobby.java) returns either a duel opponent or a persistent race room ID. [Rounds](src/main/java/dev/codefight/Rounds.java) starts after two ready players and ends a duel on the first settled acceptance. Split duel and race rules before expanding the roster. Add a participant list and standings view without breaking existing duel clients. Reuse the private judge pipeline and revisioned public frames. Give each player one pending job and bound each room's share of worker capacity.
 
 **Release checks** — Race nine simultaneous joins for eight seats. Exercise duplicate invites, a host disconnect, a late join, withdrawal, a rematch and reconnect after lost Pub/Sub updates. Submit in one order and finish in reverse. Verify placement, deadline handling and zero private payloads in other players' frames. Load-test concurrent eight-player bursts with the real judge before increasing capacity.
 
@@ -106,4 +106,4 @@ Ship each milestone behind a separate switch. Preserve the original duel path th
 | 6 | Join-to-ready latency, oldest judge job, verdict p95 by language, incorrect placements, disconnect recovery |
 | 7 | Edit propagation p95, resync count, conflicting writers, duplicate messages, unauthorized deliveries and expired data |
 
-Start with the first 12 problems and difficulty-aware duels. That gives every later mode the same reviewed catalog and avoids changing matchmaking, scoring and collaborative editing in one release.
+The next milestone adds group practice and chat using the existing catalog and roster.

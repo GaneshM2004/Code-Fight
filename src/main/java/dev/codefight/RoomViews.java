@@ -29,14 +29,20 @@ class RoomViews {
         return db.query("""
                 SELECT m.revision,m.phase,clock_timestamp() AS server_time,m.starts_at,m.deadline,m.winner,m.reason,
                     p.difficulty,p.title,p.statement,p.constraints_text,p.sample_input,p.sample_output,p.input_kind,p.explanation,
-                    s.seat_no,g.handle,s.ready,last_attempt.ordinal,last_attempt.passed,last_attempt.status
+                    s.seat_no,g.handle,s.ready,s.withdrawn,last_attempt.ordinal,last_attempt.passed,last_attempt.status,
+                    CASE WHEN m.race_id IS NOT NULL AND m.phase<>'VOID' AND last_attempt.status='AC'
+                        THEN (count(*) FILTER (WHERE last_attempt.status='AC') OVER by_submission)::integer END AS place,
+                    (last_attempt.status='AC' AND count(*) FILTER (WHERE last_attempt.status='RUNNING')
+                        OVER by_submission > 0) AS provisional
                 FROM arena_match m JOIN seat s ON s.match_id=m.id JOIN guest g ON g.id=s.guest_id
                 LEFT JOIN problem_revision p ON p.id=m.problem_id
                 LEFT JOIN LATERAL (
                     SELECT ordinal,passed,status FROM submission
                     WHERE match_id=s.match_id AND seat_no=s.seat_no ORDER BY ordinal DESC LIMIT 1
                 ) last_attempt ON true
-                WHERE m.id=? ORDER BY s.seat_no
+                WHERE m.id=?
+                WINDOW by_submission AS (ORDER BY last_attempt.ordinal ROWS UNBOUNDED PRECEDING)
+                ORDER BY s.seat_no
                 """, rs -> {
             if (!rs.next()) throw new LobbyFailure(org.springframework.http.HttpStatus.NOT_FOUND, "Room not found");
             var problem = rs.getString("title") == null ? null : new ArenaFrame.Problem(
@@ -51,7 +57,8 @@ class RoomViews {
             do {
                 players.add(new ArenaFrame.Player(rs.getInt("seat_no"), rs.getString("handle"),
                         rs.getBoolean("ready"), rs.getObject("ordinal", Long.class),
-                        rs.getInt("passed"), rs.getString("status")));
+                        rs.getInt("passed"), rs.getString("status"),rs.getObject("place",Integer.class),
+                        rs.getBoolean("provisional"),rs.getBoolean("withdrawn")));
             } while (rs.next());
             return frame;
         }, id);

@@ -13,10 +13,14 @@ import static org.springframework.http.HttpStatus.*;
 @Service
 @Transactional
 class Lobby {
-    enum State { IDLE, QUEUED, PAIRING, HOSTING, PAIRED }
+    enum State { IDLE, QUEUED, PAIRING, HOSTING, PAIRED, RACING }
 
     record Room(UUID id, String mode, int seat, String opponent) {}
-    record View(String handle, State state, UUID ticket, UUID inviteId, Room match, Settings settings) {}
+    record View(String handle, State state, UUID ticket, UUID inviteId, Room match, Settings settings, UUID raceId) {
+        View(String handle,State state,UUID ticket,UUID inviteId,Room match,Settings settings) {
+            this(handle,state,ticket,inviteId,match,settings,null);
+        }
+    }
     record Settings(Difficulty difficulty, Integer minutes) {
         Settings {
             if (minutes == null) minutes = difficulty.minutes;
@@ -39,12 +43,14 @@ class Lobby {
     View view(Guest guest) {
         // Read Redis first. Once a P reservation disappears its seat decision is committed.
         String state = queue.status(guest.id());
+        var race = db.queryForList("SELECT room_id FROM race_member WHERE guest_id=?",UUID.class,guest.id());
+        if (!race.isEmpty()) return new View(guest.handle(),State.RACING,null,null,null,null,race.getFirst());
         var rooms = db.query("""
                 SELECT m.id, m.mode, s.seat_no, other.handle
                 FROM seat s JOIN arena_match m ON m.id=s.match_id
                 JOIN seat rival ON rival.match_id=m.id AND rival.seat_no<>s.seat_no
                 JOIN guest other ON other.id=rival.guest_id
-                WHERE s.guest_id=? AND s.released_at IS NULL
+                WHERE s.guest_id=? AND s.released_at IS NULL AND m.race_id IS NULL
                 """, (rs, i) -> new Room(rs.getObject(1, UUID.class), rs.getString(2),
                 rs.getInt(3), rs.getString(4)), guest.id());
         if (!rooms.isEmpty()) return new View(guest.handle(), State.PAIRED, null, null, rooms.getFirst(), null);
@@ -72,7 +78,8 @@ class Lobby {
     private boolean seated(UUID id) {
         return Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS(SELECT FROM seat WHERE guest_id=? AND released_at IS NULL)
-                """, Boolean.class, id));
+                    OR EXISTS(SELECT FROM race_member WHERE guest_id=?)
+                """, Boolean.class, id, id));
     }
 
     private boolean hosts(UUID id) {
@@ -84,6 +91,11 @@ class Lobby {
     private void requireFree(UUID id) {
         if (lock(id, id) != 1) throw new LobbyFailure(UNAUTHORIZED, "Session expired");
         if (seated(id) || hosts(id)) throw LobbyFailure.busy();
+    }
+
+    void requireAvailable(UUID guest) {
+        requireFree(guest);
+        if (!"IDLE".equals(queue.status(guest))) throw LobbyFailure.busy();
     }
 
     void join(UUID guest) { join(guest,Difficulty.ANY); }
@@ -126,8 +138,7 @@ class Lobby {
     Link host(UUID guest) { return host(guest,new Settings(Difficulty.ANY,null)); }
 
     Link host(UUID guest, Settings settings) {
-        requireFree(guest);
-        if (!"IDLE".equals(queue.status(guest))) throw LobbyFailure.busy();
+        requireAvailable(guest);
         db.update("UPDATE invite SET closed_at=clock_timestamp() WHERE host=? AND closed_at IS NULL", guest);
         String token = Tokens.issue();
         UUID id = UUID.randomUUID();
@@ -212,6 +223,8 @@ class Lobby {
                 DELETE FROM guest WHERE id IN (
                   SELECT g.id FROM guest g WHERE expires_at < now()-interval '1 day'
                   AND NOT EXISTS(SELECT FROM seat WHERE guest_id=g.id)
+                  AND NOT EXISTS(SELECT FROM race_member WHERE guest_id=g.id)
+                  AND NOT EXISTS(SELECT FROM race_room WHERE host=g.id)
                   AND NOT EXISTS(SELECT FROM invite WHERE host=g.id)
                   ORDER BY expires_at LIMIT 250 FOR UPDATE SKIP LOCKED)
                 """);

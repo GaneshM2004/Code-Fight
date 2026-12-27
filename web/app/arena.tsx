@@ -14,6 +14,22 @@ const verdicts: Record<string,string> = {
   TLE:"Time limit exceeded", CANCELED:"Canceled",
 };
 
+export function RaceBoard({players,seat,ended=false}:{players:Player[];seat?:number;ended?:boolean}) {
+  const sorted=[...players].sort((a,b)=>(a.place ?? 99)-(b.place ?? 99) || a.seat-b.seat);
+  return <div className="race-board" aria-label="Standings" role="list">
+    {sorted.map(p=><div key={p.seat} role="listitem" data-self={p.seat===seat} data-ranked={!!p.place}>
+      <span className="rank">{p.place ? "#"+p.place : "—"}</span>
+      <div><strong>{p.handle}</strong>
+        <small>Seat {p.seat}{p.seat===seat ? " · You" : ""}</small>
+      </div>
+      <div className="progress"><b>{p.passed}/10</b>
+        <small>{p.withdrawn ? "Withdrew" : p.provisional ? "Provisional" : p.place ? "Solved" :
+          ended ? "Unfinished" : p.status ? verdicts[p.status] : p.ready ? "Ready" : "Joining…"}</small>
+      </div>
+    </div>)}
+  </div>;
+}
+
 function Score({name, side, player, total}: {name:string; side:"left"|"right"; player?:Player; total:number}) {
   const passed = player?.passed ?? 0;
   return <div className={"score " + side}>
@@ -90,6 +106,9 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
   const live = phase === "LIVE";
   const ended = phase === "VOID" || phase === "FINISHED";
   const player = frame?.players.find(p => p.seat === room.seat);
+  const race=room.mode==="RACE";
+  const done=race && (player?.status==="AC" || player?.withdrawn);
+  const winner=frame?.players.find(p=>p.seat===frame.winner);
   const opponent = frame?.players.find(p => p.seat !== room.seat);
   const seconds = Math.max(0,Math.ceil(((frame?.deadline ?? now) - now)/1000));
   const countdown = Math.max(1, Math.ceil(((frame?.startsAt ?? now)-now)/1000));
@@ -98,12 +117,13 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
   const isText = inputKind.startsWith("STRING");
   const hasK = inputKind.endsWith("_K");
   const prefix = "matches/" + room.id;
-  const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? "Draw" :
-    frame.winner === room.seat ? "You win!" : "Rival wins";
+  const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? race ? "No winner" : "Draw" :
+    frame.winner === room.seat ? "You win!" : race ? winner?.handle+" wins!" : "Rival wins";
   const reason:Record<string,string> = {
+    NO_SOLVES:"Nobody solved the problem.",
     JUDGE_ERROR:"The judge was unavailable. No win was awarded.",
     FORFEIT:"A player left the duel.", TIME:"Time expired without a solve.", LEFT:"A player left before the start.",
-    SOLVED:"First accepted submission in server order.", NOT_READY:"Both editors did not connect in time.",
+    SOLVED:"First accepted submission in server order.", NOT_READY:"Some editors did not connect in time.",
   };
 
   useEffect(() => {
@@ -174,32 +194,33 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
     catch(e) { setError((e as Error).message); }
   }
 
-  return <div className="arena">
+  return <div className={race ? "arena race-arena" : "arena"}>
     <header>
       <div className="brand"><Swords size={29}/><span>CODE<b>FIGHT</b></span></div>
-      <span className="room-label">{room.mode === "PRIVATE" ? "Private" : "Random"} room · {room.id.slice(0,8)}</span>
+      <span className="room-label">{race ? "Race" : room.mode === "PRIVATE" ? "Private" : "Random"} room · {room.id.slice(0,8)}</span>
       <div className="connection" data-online={connected}>{ended ? "Round over" : connected ? "Connected" : "Reconnecting…"}</div>
-      <button className="leave" disabled={phase==="SETTLING"} onClick={() => ended ? exit() : confirm.current?.showModal()}>
-        <LogOut size={16}/>{ended ? "Lobby" : "Leave room"}
+      <button className="leave" disabled={phase==="SETTLING"} onClick={() => ended || done ? exit() : confirm.current?.showModal()}>
+        <LogOut size={16}/>{race ? ended || done ? "Race room" : "Withdraw" : ended ? "Lobby" : "Leave room"}
       </button>
     </header>
     <div className="duel-layout">
-      <div className="scoreboard">
-        <Score name={handle} side="left" player={player} total={frame?.total ?? 10}/>
+      <div className={race ? "race-strip" : "scoreboard"}>
+        {race ? <RaceBoard players={frame?.players ?? []} seat={room.seat} ended={ended}/> :
+          <Score name={handle} side="left" player={player} total={frame?.total ?? 10}/>}
         <div className="clock" data-phase={phase}>
           <span><Clock3 size={14}/>{ended ? "Final" : live ? "Live" : phase === "READY" ? "Starts in" :
             phase==="SETTLING" ? "Settling" : "Matching"}</span>
           <strong>{phase === "READY" ? countdown : phase === "PREPARING" ? "VS" :
             ended ? "GG" : format(seconds)}</strong>
         </div>
-        <Score name={room.opponent} side="right" player={opponent} total={frame?.total ?? 10}/>
+        {!race && <Score name={room.opponent} side="right" player={opponent} total={frame?.total ?? 10}/>}
       </div>
       {ended && <section className="result" role="status">
         <Trophy/><div><h2>{headline}</h2>
           <p>{reason[frame?.reason ?? ""]}</p></div>
         {record && saved && !lost && <ReplayButton id={room.id}/>}
         {record && !saved && !lost && phase==="FINISHED" && <span>Saving replay...</span>}
-        <button onClick={exit}>Back to lobby</button>
+        <button onClick={exit}>{race ? "Back to race room" : "Back to lobby"}</button>
       </section>}
       <div className="workspace">
         <section className="problem-pane">
@@ -231,7 +252,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             </select>
           </div>
           <div className="editor-wrap">
-            <Editor room={room.id} inputKind={inputKind} record={record} language={language} locked={!live || seconds===0} onReady={onReady} onChange={onChange}/>
+            <Editor room={room.id} inputKind={inputKind} record={record} language={language} locked={!live || !!done || seconds===0} onReady={onReady} onChange={onChange}/>
             {phase==="READY" && <div className="countdown" aria-live="polite">Round starts in <b>{countdown}</b></div>}
           </div>
           <div className="judge-controls">
@@ -240,8 +261,8 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             {diagnostic && <pre className="diagnostic">{diagnostic}</pre>}
             <div className="controls">
               <div className="judge-hint"><ShieldCheck size={17}/><strong>10 hidden tests</strong></div>
-              <button className="submit-code" disabled={!live || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={judge}>
-                <Play size={15} fill="currentColor"/>{player?.status==="RUNNING" ? "Judging…" : "Submit code"}
+              <button className="submit-code" disabled={!live || done || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={judge}>
+                <Play size={15} fill="currentColor"/>{done ? "Finished" : player?.status==="RUNNING" ? "Judging…" : "Submit code"}
               </button>
             </div>
             {error && <p role="alert">{error}</p>}
@@ -250,8 +271,8 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
       </div>
     </div>
     <dialog ref={confirm}>
-      <h2>Leave this duel?</h2>
-      <p>{live ? "Your rival will win by forfeit." : "Leaving will cancel this round."}</p>
+      <h2>{race ? "Withdraw from this race?" : "Leave this duel?"}</h2>
+      <p>{race ? "You will lose this attempt. You can join the next round." : live ? "Your rival will win by forfeit." : "Leaving will cancel this round."}</p>
       <button className="action primary" onClick={()=>confirm.current?.close()}>Keep playing</button>
       <button className="action" onClick={leave}><Flag size={17}/>Confirm leave</button>
     </dialog>
