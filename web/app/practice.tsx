@@ -11,7 +11,7 @@ import { Chat, type Group, type Draft } from "./group";
 type Props={invite:()=>void;group:Group; draft:Draft; leave:()=>void; finish:()=>void; error:string};
 
 export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
-  const {send,sync,online,state,me}=group;
+  const {send,online,state,me}=group;
   const people=state!.members;
   const writer=people.find(p=>p.id===d.writer);
   const mine=d.leased && me!.id===d.writer;
@@ -41,11 +41,11 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
     if (!buffer && !saving) saved.current=d.revision;
   },[buffer,saving,d.revision]);
   useEffect(()=>{
-    if (!online || !mine) {
+    if (!mine) {
       setBuffer(undefined);
       return;
     }
-    if (!buffer || inFlight.current || d.revision<buffer.revision) return;
+    if (!online || !buffer || inFlight.current || d.revision<buffer.revision) return;
     if (buffer.source===d.source && d.revision>=buffer.revision) {
       saved.current=d.revision;
       setBuffer(undefined);
@@ -61,21 +61,20 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
         saved.current=revision;
         setBuffer(latest=>latest ? {...latest,revision} : undefined);
         setMessage("");
-        sync();
       } catch(e) {
         setMessage((e as Error).message+" Reloading the shared draft.");
         setBuffer(undefined);
-        sync();
       } finally { inFlight.current=false;setSaving(false); }
     },Math.max(0,Math.min(180,firstEdit.current+400-Date.now())));
     return ()=>clearTimeout(timer);
-  },[online,mine,buffer,saving,send,sync,d.session,d.generation,d.source,d.revision]);
+  },[online,mine,buffer,saving,send,d.session,d.generation,d.source,d.revision]);
 
   useEffect(()=>{
     if (!mine || !online) return;
-    const timer=setInterval(()=>void send("renew",{session:d.session,generation:d.generation}).catch(sync),5000);
+    // The next heartbeat refreshes the lease state even if renewal fails.
+    const timer=setInterval(()=>void send("renew",{session:d.session,generation:d.generation}).catch(()=>{}),5000);
     return ()=>clearInterval(timer);
-  },[mine,online,d.session,d.generation,send,sync]);
+  },[mine,online,d.session,d.generation,send]);
 
   async function act(action:string,extra:object={}) {
     if (pending) return;
@@ -83,7 +82,7 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
     setMessage("");
     try { await send(action,{...control,...extra}); }
     catch(e) {setMessage((e as Error).message);}
-    finally {setPending(false);sync();}
+    finally {setPending(false);}
   }
   const voters=people.filter(p=>p.shared && p.online);
   const votes=voters.filter(p=>p.voted).length;

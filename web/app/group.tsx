@@ -17,42 +17,44 @@ export function useGroup(room:string,enabled:boolean) {
   const [state,setState]=useState<State>();
   const [muted,setMuted]=useState<string[]>([]);
   const [online,setOnline]=useState(false);
-  const socket=useRef<WebSocket|null>(null);
   const send=useCallback((action:string,body:object)=>request<number>("groups/"+room+"/"+action,body),[room]);
-  const sync=useCallback(()=>{
-    if (socket.current?.readyState===WebSocket.OPEN) socket.current.send("SYNC");
-  },[]);
 
   useEffect(()=>{
     if (!enabled) { setState(undefined);setOnline(false);return; }
-    let stopped=false, retry:ReturnType<typeof setTimeout>, seen=Date.now();
+    let stopped=false, retry:ReturnType<typeof setTimeout>, seen=Date.now(), failures=0;
+    let socket:WebSocket;
     function connect() {
       seen=Date.now();
       const ws=new WebSocket((location.protocol==="https:" ? "wss://" : "ws://")+location.host+"/api/group-ws/"+room);
-      socket.current=ws;
+      socket=ws;
       ws.onmessage=e=>{
-        if (stopped || ws!==socket.current) return;
+        if (stopped || ws!==socket) return;
         const next=JSON.parse(e.data) as State;
+        failures=0;
         seen=Date.now();
         setState(old=>old && old.stamp>next.stamp ? old : next);
         setOnline(true);
       };
       ws.onclose=e=>{
-        if (stopped) return;
+        if (stopped || ws!==socket) return;
         setOnline(false);
-        if (e.code===1008) setState(undefined);
-        else retry=setTimeout(connect,1200);
+        // 1008 can mean SYNC throttling as well as revoked membership. The room
+        // poll disables this hook on removal and each handshake checks access.
+        const delay=Math.min(10000,(e.code===1008 ? 2000 : 1200)*2**failures++);
+        retry=setTimeout(connect,delay);
       };
     }
     connect();
+    // Successful edits and actions already publish a snapshot to all members.
+    // Only the heartbeat requests a refresh, even during continuous typing.
     const heart=setInterval(()=>{
-      if (Date.now()-seen>12500) socket.current?.close();
-      else sync();
+      if (Date.now()-seen>12500) socket.close();
+      else if (socket.readyState===WebSocket.OPEN) socket.send("SYNC");
     },4000);
-    return ()=>{stopped=true;clearInterval(heart);clearTimeout(retry);socket.current?.close();};
-  },[room,enabled,sync]);
+    return ()=>{stopped=true;clearInterval(heart);clearTimeout(retry);socket.close();};
+  },[room,enabled]);
   const me=state?.members.find(m=>m.id===state.me);
-  return {state,me,send,online,sync,muted,setMuted};
+  return {state,me,send,online,muted,setMuted};
 }
 
 export type Group=ReturnType<typeof useGroup>;

@@ -332,6 +332,69 @@ test("three friends race, reconnect, solve, withdraw and start a rematch",async 
   }
 });
 
+test("practice keeps the host connected through sustained edits and restores chat after a socket close",async ({page,browser})=>{
+  test.setTimeout(60000);
+  const peer=await browser.newPage();
+  const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
+  const code=(p:Page)=>p.evaluate(()=>window.CodeFightMonaco?.editor.getModels()[0]?.getValue());
+  let connections=0;
+  let disconnect!:()=>Promise<void>;
+  await page.routeWebSocket("**/api/group-ws/*",socket=>{
+    connections++;
+    const server=socket.connectToServer();
+    disconnect=async ()=>{
+      await socket.close({code:1008});
+      await server.close();
+    };
+  });
+  try {
+    await enter(page,"host");
+    await button(page,"Practice").click();
+    await button(page,"Create practice").click();
+    const link=await page.getByLabel("Practice link").inputValue();
+    await button(page,"I agree to share").click();
+    await enter(peer,"teammate",link);
+    await button(peer,"Join practice").click();
+    await button(peer,"I agree to share").click();
+    await button(page,"Start practice").click();
+    for (const p of [page,peer]) await expect.poll(()=>code(p),{timeout:12000}).toContain("int main");
+    const initial=connections;
+    for (let i=1;i<=20;i++) {
+      await replaceCode(page,"// edit "+i);
+      await expect(page.locator(".practice .connection")).toHaveText("Synced · r"+(i+1));
+    }
+    await expect.poll(()=>code(peer)).toBe("// edit 20");
+    await button(page,"Give control to teammate").click();
+    await expect(peer.getByLabel("Language")).toBeEnabled();
+    expect(connections).toBe(initial);
+    await disconnect();
+    await expect(page.locator(".practice .connection")).toHaveText("Reconnecting…");
+    await replaceCode(peer,"// teammate kept editing");
+    await peer.getByRole("textbox",{name:"Message"}).fill("still here");
+    await button(peer,"Send message").click();
+    await expect.poll(()=>code(page),{timeout:10000}).toBe("// teammate kept editing");
+    await expect(page.locator(".chat-line span")).toHaveText("still here");
+    await expect(page.getByLabel("Language")).toBeDisabled();
+    await button(page,"Take control").click();
+    await expect(page.getByLabel("Language")).toBeEnabled();
+    await replaceCode(page,"// queued before interruption");
+    await disconnect();
+    await expect(page.locator(".practice .connection")).toHaveText("Reconnecting…");
+    await expect(page.getByLabel("Language")).toBeDisabled();
+    await expect.poll(()=>code(peer),{timeout:10000}).toBe("// queued before interruption");
+    await page.locator(".chat-members summary").click();
+    page.once("dialog",dialog=>dialog.accept());
+    await button(page,"Remove").click();
+    await expect(peer.getByText(/room or session has expired/)).toBeVisible();
+    await expect(peer.locator(".practice")).toHaveCount(0);
+    await button(page,"End practice").click();
+    await button(page,"Confirm").click();
+    await button(page,"Leave group").click();
+  } finally {
+    await peer.close();
+  }
+});
+
 test("three teammates share one editor, chat, hand off, judge and vote",async ({page,browser})=>{
   test.setTimeout(100000);
   const second=await browser.newPage();

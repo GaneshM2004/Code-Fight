@@ -20,6 +20,7 @@ Code Fight is a real-time coding arena built with Java 21, Spring Boot, PostgreS
 | [6.1.1 · Run code startup check](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1.1) | Detect an outdated local API and explain how to restore test runs. |
 | [7 · Shared practice and chat](https://github.com/GaneshM2004/Code-Fight/tree/milestone-7) | Take turns coding in Monaco, chat, run examples, submit as a team and vote on the next question. |
 | [8 · Workspace redesign](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8) | Resize the problem and editor panes, run tests alongside your code and use group chat beside the roster on wider screens. |
+| [8.1 · Practice reconnects](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8.1) | Keep typing through long practice sessions and recover the editor and chat after a brief connection loss. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -72,9 +73,11 @@ The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster
 
 1. Choose **Practice**, pick a difficulty and set a limit of 2 to 6 players. Choose **Create practice** and send the 15-minute link to your teammates. For local testing, open the link in separate browser profiles. The host can replace or revoke the link from **Invite**.
 2. Everyone chooses **I agree to share**. Once everyone confirms and at least two players are online, the host chooses **Start practice**. A late arrival must also confirm sharing to see the draft. Practice has no competitive timer, ranking, replay or Clean Solve badge.
-3. The host edits first. Teammates see the code live and can **Request control**. The editor or host can **Give control**. The host can reclaim control immediately. A 15-second editing lease renews every five seconds. If it expires, another member can take over. Wait for **Synced** before leaving or reloading. Unacknowledged typing may be lost on disconnect. Each language keeps its own draft.
+3. The host edits first. Teammates see the code live and can **Request control**. The editor or host can **Give control**. The host can reclaim control immediately. A 15-second editing lease renews every five seconds. If it expires, another member can take over. Each language keeps its own draft.
 4. **Run examples** shows the team's output for the two examples. **Submit as team** checks the ten hidden cases. Results show the exact saved revision and language, even if you keep typing. Only public runs return program output. The current editor can run code. All confirmed teammates see the results.
 5. **Next question** starts a fresh problem when a majority of online, confirmed teammates vote for it, with at least two online. Switching questions clears all drafts for the previous problem. The deciding voter edits first. **End practice** clears the drafts and returns everyone to the group for a new sharing check.
+
+During **Reconnecting**, the editor stays read-only. Keep the tab open while the browser reconnects and fetches the current draft and chat. A queued edit can resume if you still control the same draft. Wait for **Synced** before reloading or leaving. Unsaved edits can be lost if a save fails, control changes or you close the tab.
 
 A race host can **Switch to practice** between rounds if all members occupy seats 1 to 6. This retires the race link and keeps the group. Create a fresh link for new teammates. Every language starts from the catalog starter. Competitive drafts, diagnostics and replays stay private.
 
