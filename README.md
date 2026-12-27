@@ -21,6 +21,7 @@ Code Fight is a real-time coding arena built with Java 21, Spring Boot, PostgreS
 | [7 · Shared practice and chat](https://github.com/GaneshM2004/Code-Fight/tree/milestone-7) | Take turns coding in Monaco, chat, run examples, submit as a team and vote on the next question. |
 | [8 · Workspace redesign](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8) | Resize the problem and editor panes, run tests alongside your code and use group chat beside the roster on wider screens. |
 | [8.1 · Practice reconnects](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8.1) | Keep typing through long practice sessions and recover the editor and chat after a brief connection loss. |
+| [8.2 · Steady practice controls](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8.2) | Run or submit immediately after typing. The action waits for the shared draft to save. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -77,7 +78,9 @@ The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster
 4. **Run examples** shows the team's output for the two examples. **Submit as team** checks the ten hidden cases. Results show the exact saved revision and language, even if you keep typing. Only public runs return program output. The current editor can run code. All confirmed teammates see the results.
 5. **Next question** starts a fresh problem when a majority of online, confirmed teammates vote for it, with at least two online. Switching questions clears all drafts for the previous problem. The deciding voter edits first. **End practice** clears the drafts and returns everyone to the group for a new sharing check.
 
-During **Reconnecting**, the editor stays read-only. Keep the tab open while the browser reconnects and fetches the current draft and chat. A queued edit can resume if you still control the same draft. Wait for **Synced** before reloading or leaving. Unsaved edits can be lost if a save fails, control changes or you close the tab.
+The header shows **Connected** during routine autosaves. Hover over it to check the last saved revision. **Saving…** appears in the header if a save takes longer than 1.5 seconds. You can click **Run examples**, **Submit as team**, or **Give control** immediately after typing. The action waits for the server to confirm the current draft. If the save fails, check the editor before trying again.
+
+During **Reconnecting**, the editor stays read-only. Keep the tab open while the browser reconnects and fetches the current draft and chat. A queued edit can resume if you still control the same draft. Before reloading or leaving, check that the connection tooltip shows **Synced**. Unsaved edits can be lost if a save fails, control changes or you close the tab.
 
 A race host can **Switch to practice** between rounds if all members occupy seats 1 to 6. This retires the race link and keeps the group. Create a fresh link for new teammates. Every language starts from the catalog starter. Competitive drafts, diagnostics and replays stay private.
 

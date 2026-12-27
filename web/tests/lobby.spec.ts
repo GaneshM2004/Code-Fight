@@ -335,6 +335,14 @@ test("three friends race, reconnect, solve, withdraw and start a rematch",async 
 test("practice keeps the host connected through sustained edits and restores chat after a socket close",async ({page,browser})=>{
   test.setTimeout(60000);
   const peer=await browser.newPage();
+  const reactErrors:string[]=[];
+  for (const p of [page,peer]) {
+    p.on("pageerror",e=>reactErrors.push(e.message));
+    p.on("console",m=>{
+      if (m.type()==="error" && /useEffect|order of Hooks|Rendered (more|fewer) hooks/i.test(m.text()))
+        reactErrors.push(m.text());
+    });
+  }
   const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
   const code=(p:Page)=>p.evaluate(()=>window.CodeFightMonaco?.editor.getModels()[0]?.getValue());
   let connections=0;
@@ -359,11 +367,25 @@ test("practice keeps the host connected through sustained edits and restores cha
     await button(page,"Start practice").click();
     for (const p of [page,peer]) await expect.poll(()=>code(p),{timeout:12000}).toContain("int main");
     const initial=connections;
+    // Catch even a single frame of dimmed controls or changing status text.
+    const watchers=await Promise.all([page,peer].map(p=>p.evaluateHandle(()=>{
+      const changes:string[]=[];
+      const observer=new MutationObserver(records=>{
+        for (const r of records) changes.push(r.target.textContent ?? "");
+      });
+      for (const node of document.querySelectorAll(".practice .connection, .team-bar, .controls, .practice select"))
+        observer.observe(node,{subtree:true,attributeFilter:["disabled"],childList:true,characterData:true});
+      return {observer,changes};
+    })));
     for (let i=1;i<=20;i++) {
       await replaceCode(page,"// edit "+i);
-      await expect(page.locator(".practice .connection")).toHaveText("Synced · r"+(i+1));
+      await expect(page.locator(".practice .connection")).toHaveAttribute("title","Synced · r"+(i+1));
     }
     await expect.poll(()=>code(peer)).toBe("// edit 20");
+    for (const watcher of watchers) {
+      expect(await watcher.evaluate(({observer,changes})=>{observer.disconnect();return changes;})).toEqual([]);
+      await watcher.dispose();
+    }
     await button(page,"Give control to teammate").click();
     await expect(peer.getByLabel("Language")).toBeEnabled();
     expect(connections).toBe(initial);
@@ -390,6 +412,7 @@ test("practice keeps the host connected through sustained edits and restores cha
     await button(page,"End practice").click();
     await button(page,"Confirm").click();
     await button(page,"Leave group").click();
+    expect(reactErrors).toEqual([]);
   } finally {
     await peer.close();
   }
@@ -443,12 +466,37 @@ test("three teammates share one editor, chat, hand off, judge and vote",async ({
     await second.getByLabel("Language").selectOption("python3");
     await expect.poll(()=>code(phone)).toContain("def solve");
     const solution=(await code(second))!.replace("return 0","return "+await easyAnswer(second));
-    await replaceCode(second,solution);
-    await expect.poll(()=>code(page)).toBe(solution);
-    await button(second,"Run examples").click();
+    // Hold each save until the click so an action using the old revision fails the test.
+    const actions:string[]=[];
+    second.on("request",r=>{
+      if (/\/groups\/[^/]+\/(run|submit)$/.test(r.url())) actions.push(r.url().split("/").pop()!);
+    });
+    async function clickBeforeSave(source:string,label:string,fail=false) {
+      let release!:()=>void;
+      const gate=new Promise<void>(resolve=>{release=resolve;});
+      await second.route("**/api/groups/*/edit",async route=>{
+        await gate;
+        if (fail) await route.fulfill({status:409,json:{detail:"Save rejected."}});
+        else await route.continue();
+      },{times:1});
+      const count=actions.length;
+      try {
+        await replaceCode(second,source);
+        await expect(second.locator(".practice .connection")).toHaveAttribute("title","Saving…");
+        await button(second,label).click({timeout:3000});
+        expect(actions).toHaveLength(count);
+      } finally {release();}
+    }
+    await clickBeforeSave("broken draft","Submit as team",true);
+    await expect(second.locator(".team-error")).toContainText("Save rejected.");
+    expect(actions).toEqual([]);
+    await clickBeforeSave("print(71)\nprint(72)","Run examples");
     await expect(phone.locator(".team-result")).toContainText("Program output",{timeout:15000});
-    await button(second,"Submit as team").click();
+    await expect(phone.locator(".team-result pre").first()).toHaveText("71\n72");
+    await clickBeforeSave(solution,"Submit as team");
     await expect(page.locator(".team-result")).toContainText("Accepted · 10/10",{timeout:15000});
+    await expect.poll(()=>code(page)).toBe(solution);
+    expect(actions).toEqual(["run","submit"]);
     await second.context().setOffline(true);
     await button(page,"Take control").click();
     await expect(page.getByLabel("Language")).toBeEnabled();

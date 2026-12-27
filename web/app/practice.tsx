@@ -10,6 +10,20 @@ import { Chat, type Group, type Draft } from "./group";
 
 type Props={invite:()=>void;group:Group; draft:Draft; leave:()=>void; finish:()=>void; error:string};
 
+function PracticeConnection({online,dirty,revision}:{online:boolean;dirty:boolean;revision:number}) {
+  const [slow,setSlow]=useState(false);
+  useEffect(()=>{
+    setSlow(false);
+    if (!online || !dirty) return;
+    const timer=setTimeout(()=>setSlow(true),1500);
+    return ()=>clearTimeout(timer);
+  },[online,dirty,revision]);
+  return <div className="connection" data-online={online}
+    title={!online ? "Reconnecting…" : dirty ? "Saving…" : "Synced · r"+revision}>
+    {!online ? "Reconnecting…" : slow && dirty ? "Saving…" : "Connected"}
+  </div>;
+}
+
 export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
   const {send,online,state,me}=group;
   const people=state!.members;
@@ -24,12 +38,12 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
   const saved=useRef(d.revision);
   const inFlight=useRef(false);
   const firstEdit=useRef(0);
+  const afterSave=useRef<{action:string;extra:object;source:string;language:Draft["language"]}|null>(null);
   const problem=d.problem;
   const cases=publicCases(problem.input,problem.output,problem.inputKind.startsWith("STRING"),problem.inputKind.endsWith("_K"));
   const result=d.result;
   const dirty=!!buffer || saving;
-  const blocked=!online || !mine || dirty || pending || !loaded;
-  const control={session:d.session,generation:d.generation,revision:d.revision};
+  const blocked=!online || !mine || pending || !loaded;
 
   // Keep local keystrokes while an earlier batch is in flight. Never rebase onto a different writer.
   const edit=useCallback((source:string)=>{
@@ -62,6 +76,10 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
         setBuffer(latest=>latest ? {...latest,revision} : undefined);
         setMessage("");
       } catch(e) {
+        if (afterSave.current) {
+          afterSave.current=null;
+          setPending(false);
+        }
         setMessage((e as Error).message+" Reloading the shared draft.");
         setBuffer(undefined);
       } finally { inFlight.current=false;setSaving(false); }
@@ -76,21 +94,44 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
     return ()=>clearInterval(timer);
   },[mine,online,d.session,d.generation,send]);
 
-  async function act(action:string,extra:object={}) {
-    if (pending) return;
-    setPending(true);
-    setMessage("");
-    try { await send(action,{...control,...extra}); }
+  const perform=useCallback(async(action:string,extra:object)=>{
+    try { await send(action,{session:d.session,generation:d.generation,revision:d.revision,...extra}); }
     catch(e) {setMessage((e as Error).message);}
     finally {setPending(false);}
+  },[send,d.session,d.generation,d.revision]);
+
+  function act(action:string,extra:object={}) {
+    if (pending || !online) return;
+    setPending(true);
+    setMessage("");
+    if (dirty) {
+      afterSave.current={action,extra,source:buffer?.source ?? d.source,language:d.language};
+    } else void perform(action,extra);
   }
+  // Lock only after a click. Wait for both the save response and the matching
+  // shared snapshot. Session and ownership generation changes remount Practice.
+  useEffect(()=>{
+    const queued=afterSave.current;
+    if (!queued) return;
+    if (online && mine && queued.language===d.language) {
+      if (dirty) return;
+      if (d.source===queued.source) {
+        afterSave.current=null;
+        void perform(queued.action,queued.extra);
+        return;
+      }
+    }
+    afterSave.current=null;
+    setPending(false);
+    setMessage("Action cancelled. Check the shared draft and try again.");
+  },[pending,online,mine,dirty,d.language,d.source,perform]);
   const voters=people.filter(p=>p.shared && p.online);
   const votes=voters.filter(p=>p.voted).length;
   return <div className="arena practice">
     <header>
       <Brand/>
       <span className="practice-label">Practice · Untimed</span>
-      <div className="connection" data-online={online}>{online ? dirty ? "Saving…" : "Synced · r"+d.revision : "Reconnecting…"}</div>
+      <PracticeConnection online={online} dirty={dirty} revision={d.revision}/>
       {me?.host && <button className="leave" onClick={invite}>Invite</button>}
       {me?.host && <button className="leave" onClick={()=>setConfirm("finish")}>End practice</button>}
       <button className="leave" onClick={()=>setConfirm("leave")}><LogOut size={15}/>Leave</button>
@@ -100,14 +141,14 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
       {people.map(p=><div className="team-member" key={p.id} data-writer={p.id===d.writer && d.leased}>
         #{p.slot} {p.handle}{p.host && " · Host"}{!p.online ? " · Offline" : p.requested ? " · Requested" : ""}
         {p.shared && p.online && p.id!==me?.id && p.id!==d.writer && (mine || me?.host) &&
-          <button aria-label={"Give control to "+p.handle} disabled={dirty || !online || pending}
+          <button aria-label={"Give control to "+p.handle} disabled={!online || pending}
             onClick={()=>act("give",{target:p.id})}>Give control</button>}
       </div>)}
       {!mine && (me?.host || !writer || !d.leased ?
         <button disabled={!online || pending} onClick={()=>act("claim")}>Take control</button> :
         <button disabled={!online || pending || me?.requested} onClick={()=>act("ask")}>
           {me?.requested ? "Control requested" : "Request control"}</button>)}
-      <button className="next-vote" disabled={dirty || !online || pending || me?.voted} onClick={()=>act("vote")}
+      <button className="next-vote" disabled={!online || pending || me?.voted} onClick={()=>act("vote")}
         title="A majority of online members switches the question and clears all shared drafts">
         <Flag size={13}/>Next question · {votes}/{Math.floor(voters.length/2)+1}</button>
     </div>
