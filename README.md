@@ -17,6 +17,7 @@ Code Fight is a real-time coding arena for 1v1 duels and private races of up to 
 | [5.2 · Individual examples](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.2) | See the input, one expected output and the explanation together for each example. |
 | [6 · Private group races](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6) | Invite 2–8 players, compare live standings and play a rematch in the same group. |
 | [6.1 · Run code](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1) | Test both public examples or try custom input privately before submitting. |
+| [6.1.1 · Run code startup check](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1.1) | Detect an outdated local API and explain how to restore test runs. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -63,7 +64,7 @@ Use JDK 21, Maven 3.9+, Docker with Compose and Linux x86-64 containers using cg
 
 ### Windows shortcuts
 
-Double-click [start.bat](start.bat) in the project root. It selects JDK 21 for Code Fight, starts Docker Desktop if needed, checks the runner images, starts PostgreSQL, Redis, the API and judge, then opens [localhost:3000](http://localhost:3000) when the web app is ready. A second launch reopens the lobby. Use an InPrivate or Incognito window for the other player.
+Double-click [start.bat](start.bat) in the project root. It selects JDK 21 for Code Fight, starts Docker Desktop if needed, checks the runner images, starts PostgreSQL, Redis, the API and judge, then opens [localhost:3000](http://localhost:3000) when the web app is ready. A second launch checks that the running API supports **Run code** before reopening the lobby. If the server is outdated, finish any live games, run `stop.bat`, then `start.bat`. Use an InPrivate or Incognito window for the other player.
 
 Double-click [stop.bat](stop.bat) to stop this launcher's services. It leaves Docker Desktop, existing database volumes and any Compose services that were already running in place. For manually launched servers, use Ctrl+C in their own terminals.
 

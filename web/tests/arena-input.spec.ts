@@ -48,6 +48,27 @@ async function openDuel(page:Page,record:boolean,problem?:object) {
   await expect(page.getByRole("button",{name:"Submit code"})).toBeEnabled({timeout:15000});
 }
 
+test("Run code identifies an outdated API and preserves specific room errors", async ({page})=>{
+  await openDuel(page,false,{
+    title:"Sum of Subarray Minimums",difficulty:"HARD",inputKind:"ARRAY",
+    statement:"Sum the subarray minimums.",input:"2\n4\n3 1 2 4\n2\n-2 -2",
+    output:"17\n-6",constraints:"1 <= n <= 6000",
+  });
+  const run=page.getByRole("button",{name:"Run code"});
+  await expect(run).toBeEnabled();
+  const route="**/api/matches/*/runs";
+  await page.route(route,r=>r.fulfill({status:404,json:{error:"Not Found"}}));
+  await run.click();
+  const alert=page.locator(".test-panel [role=alert]");
+  await expect(alert).toContainText("stop.bat, then start.bat");
+  await page.route(route,r=>r.fulfill({status:404,json:{detail:"Room not found"}}));
+  await run.click();
+  await expect(alert).toHaveText("Room not found");
+  await page.route(route,r=>r.fulfill({status:502,body:"Bad Gateway"}));
+  await run.click();
+  await expect(alert).toContainText("Test run unavailable (HTTP 502)");
+});
+
 for (const record of [false,true]) {
   test("paste is blocked before edits with replay "+(record ? "on":"off"),async ({page})=>{
     await openDuel(page,record);

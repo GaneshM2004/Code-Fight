@@ -100,6 +100,7 @@ test("random queue survives refresh, matches a second guest, and releases both s
 });
 
 test("mobile invite is explicit, single-use and does not leak through the URL", async ({page, browser}) => {
+  test.setTimeout(60000);
   await page.setViewportSize({width:390,height:844});
   await enter(page, "ninja");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
@@ -115,6 +116,11 @@ test("mobile invite is explicit, single-use and does not leak through the URL", 
   for (const guest of [page,rival]) await expect(guest.getByText("Hard difficulty · 60 min")).toBeVisible();
   await rival.getByText("Join private room").click();
   await expect(page.locator(".identity").getByText("hex")).toBeVisible();
+  await expect(page.locator(".clock")).toHaveAttribute("data-phase","LIVE",{timeout:15000});
+  await expect(page.getByLabel("Language")).toHaveValue("cpp20");
+  await page.getByRole("button",{name:"Run code"}).click();
+  await expect(page.locator(".public-case div:nth-child(3) pre")).toHaveText(["0","0"],{timeout:15000});
+  await expect(rival.locator(".right .score-text")).toContainText("0/10");
   await expect(rival.getByText(/^Private room · /)).toBeVisible();
   await rival.getByText("Leave room").click();
   await rival.getByText("Confirm leave").click();

@@ -15,6 +15,18 @@ export async function request<T>(path: string, body?: object): Promise<T> {
   });
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.detail ?? "Could not connect to the lobby.");
+  if (!response.ok) {
+    const run = /^matches\/[^/]+\/runs(?:\/[^/]+)?$/.test(path);
+    if (run && !data?.detail) {
+      if (response.status === 404 && body) {
+        const local = ["localhost","127.0.0.1"].includes(location.hostname);
+        throw new ApiError(404, "This server does not support Run code." + (local
+          ? " After the round, run stop.bat, then start.bat to load the updated API."
+          : " Ask the host to update the API."));
+      }
+      throw new ApiError(response.status, "Test run unavailable (HTTP " + response.status + "). Try again shortly.");
+    }
+    throw new ApiError(response.status, data?.detail ?? "Could not connect to the lobby.");
+  }
   return data as T;
 }

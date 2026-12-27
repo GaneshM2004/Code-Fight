@@ -182,7 +182,19 @@ async function main(action) {
     if (result === "error") throw Error("Shutdown failed.");
     return console.log(result === "absent" ? "Code Fight is already stopped." : "Code Fight stopped.");
   }
-  if (result === "ready") return console.log("Code Fight is already running.");
+  if (result === "ready") {
+    // Next dev reloads new UI features while the running JVM still serves its old jar.
+    // Probe route support without creating a match, submitting code or interrupting a game.
+    const route = await fetch("http://127.0.0.1:8080/api/matches/00000000-0000-0000-0000-000000000000/runs", {
+      method: "OPTIONS", signal: AbortSignal.timeout(5000),
+      headers: { Origin: process.env.ARENA_ORIGIN || "http://localhost:3000", "X-Code-Fight": "1" }
+    });
+    await route.body?.cancel();
+    if (route.status === 404 || (route.ok && !route.headers.get("Allow")?.includes("POST")))
+      throw Error("The running API lacks Run code. Finish active games, then run stop.bat followed by start.bat.");
+    if (!route.ok) throw Error("Could not verify the running API (HTTP " + route.status + "). See .local/api.log.");
+    return console.log("Code Fight is already running.");
+  }
   if (result !== "absent") throw Error("Code Fight is already starting or stopping.");
   mkdirSync(".local", { recursive: true });
   const log = openSync(".local/launcher.log", "a");
