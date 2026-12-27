@@ -1,11 +1,11 @@
-import "@fontsource-variable/space-grotesk";
-import "@fontsource/barlow-condensed/latin-800-italic.css";
+import "@fontsource-variable/inter";
+import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
 import "./lobby.css";
 
 export const metadata = {
-  title: "Code Fight • 1v1 Lobby",
-  description: "Find a coding rival or invite a friend to a private room.",
+  title: "CodeFight · Live coding arena",
+  description: "Play a coding duel, race with friends or practice together in a shared editor.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

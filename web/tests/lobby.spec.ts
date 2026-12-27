@@ -357,6 +357,11 @@ test("three teammates share one editor, chat, hand off, judge and vote",async ({
     for (const p of guests) await expect.poll(()=>code(p),{timeout:15000}).toContain("int main");
     await expect(second.getByLabel("Language")).toBeDisabled();
     await expect(page.locator(".clock")).toHaveCount(0);
+    await expect(phone.locator(".pane-divider")).toBeHidden();
+    expect(await phone.locator(".solution-pane").evaluate(pane=>{
+      const controls=pane.querySelector(".controls")!.getBoundingClientRect();
+      return controls.bottom<=pane.getBoundingClientRect().bottom;
+    })).toBe(true);
     await page.getByRole("textbox",{name:"Message"}).fill("<b>try a loop</b>");
     await button(page,"Send message").click();
     await expect(second.locator(".chat-line span")).toHaveText("<b>try a loop</b>");

@@ -39,7 +39,7 @@ function prepare() {
     report("Building the Java application...");
     run("cmd.exe", ["/d", "/c", "mvn.cmd", "package", "-DskipTests"]);
   }
-  if (!existsSync("web/node_modules/next/dist/bin/next")) {
+  if (!existsSync("web/node_modules/next/dist/bin/next") || !existsSync("web/node_modules/@fontsource-variable/inter/index.css")) {
     report("Installing web dependencies...");
     run("cmd.exe", ["/d", "/c", "npm.cmd", "ci"], "web");
   }

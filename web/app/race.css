@@ -1,47 +1,58 @@
-.mode-switch,.room-actions,.race-invite>div,.race-info,.race-info strong,.race-capacity,.race-roster li,.race-roster .host {
+.mode-switch,.room-actions,.race-invite>div,.race-info,.race-info strong,.panel .race-capacity,.race-roster li,.race-roster .host {
   display:flex; align-items:center; gap:10px
 }
-.mode-switch { margin:-10px 0 20px; border-bottom:1px solid #333643; gap:0 }
-.mode-switch button { flex:1; font-size:14px; font-weight:700; color:#adaec1; padding:11px 0; border-bottom:2px solid transparent }
-.mode-switch button[aria-pressed=true] { color:var(--green); border-color:var(--green) }
-.race-capacity,.race-info { justify-content:space-between; margin:16px 0 4px; font-size:14px }
-.race-capacity select,.race-info select {
-  font:inherit; border-radius:8px; border:1px solid #383a48; padding:8px; color:#eceef8; background:#20212c
+.mode-switch { padding:4px; margin:0 0 22px; border-radius:10px; background:var(--canvas); border:1px solid var(--edge); gap:4px }
+.mode-switch button { flex:1; font-size:13px; font-weight:540; color:var(--muted); min-height:36px; border-radius:6px; border:1px solid transparent }
+.mode-switch button:hover { color:var(--text) }
+.mode-switch button[aria-pressed=true] { color:var(--text); background:#252c32; border-color:#333b42; box-shadow:0 1px 4px #0003 }
+.mode-switch button[aria-pressed=true] svg { color:var(--green) }
+.panel .race-capacity,.race-info { justify-content:space-between; margin:16px 0 4px; font-size:14px }
+.race-shell main { padding:30px 20px; align-content:center; gap:18px; grid-template-columns:minmax(0,540px) }
+@media(min-width:840px) {
+  .race-shell main:has(>.group-chat) { grid-template-columns:minmax(0,540px) minmax(310px,360px) }
 }
-.race-shell main { padding:32px 16px }
-.race-panel { width:min(530px,100%); min-width:0; position:relative }
+.race-panel .switch-practice { color:var(--blue); font-size:13px; font-weight:550; margin-top:12px; padding:5px 0 }
+.race-panel .switch-practice:hover { text-decoration:underline }
+.race-panel { width:100%; min-width:0; position:relative }
+.race-panel .kicker { margin-bottom:12px }
+.race-panel h1 { font-size:26px }
+@media(max-width:540px) {
+  .mode-switch button { font-size:12px; gap:5px }
+  .mode-switch { margin-bottom:16px }
+}
+@media(max-width:407px) { .mode-switch svg { display:none } }
 .race-panel h1 { margin-bottom:20px }
-.race-panel p { margin:10px 0 0; font-size:14px }
+.race-panel p { margin:10px 0 0; font-size:13px; color:var(--muted) }
 .race-panel .race-roster { margin:14px auto; padding:0; list-style:none; text-align:left }
 .race-roster li { min-height:43px; padding:9px 0; border-bottom:1px solid #ffffff12; font-size:15px }
-.race-roster .slot,.race-roster .presence,.race-roster .host,.race-roster em { font:12px var(--mono); color:#adb1c3 }
-.race-roster .host { color:#c7a3ff; gap:4px }
+.race-roster .slot,.race-roster .presence,.race-roster .host,.race-roster em { font:12px var(--mono); color:var(--muted) }
+.race-roster .host { color:var(--blue); gap:4px }
 .race-roster .presence { margin-left:auto }
 .race-roster .presence[data-ready=true],.race-roster em { color:var(--green) }
 .race-panel .room-actions button { margin:6px 0; flex:1; font-size:14px; gap:6px }
-.race-invite { margin-top:20px; border-top:1px solid #333643; padding-top:16px }
+.race-invite { margin-top:20px; border-top:1px solid var(--edge); padding-top:16px }
 .race-invite>div { justify-content:center }
-.race-invite .share { margin:0; height:42px; color:#e6ebfa; font:13px var(--mono) }
+.race-invite .share { margin:0; height:42px; color:var(--body); font:13px var(--mono) }
 .race-invite .action { width:auto; flex:none; padding:0 12px; height:42px; margin:0 }
-.race-invite button:not(.action) { color:#caafff; font-size:13px; padding:8px }
+.race-invite button:not(.action) { color:var(--blue); font-size:13px; padding:8px }
 .race-invite button:not(.action):hover { text-decoration:underline }
 .race-invite p { margin:6px 0 0; font-size:12px }
-.race-strip { display:grid; gap:18px; align-items:center; grid-template-columns:1fr 120px; margin:16px 0 }
+.race-strip { display:grid; gap:18px; align-items:center; grid-template-columns:minmax(0,1fr) 120px; margin:14px 0 }
 .race-board { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; text-align:left }
-.race-panel .race-board { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.race-panel .race-board { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:12px }
 .race-board [role=listitem] {
-  min-width:0; border-radius:10px; display:grid; grid-template-columns:auto 1fr auto; align-items:center;
-  padding:10px; gap:9px; border:1px solid #333641; background:#161822
+  min-width:0; border-radius:10px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  padding:10px; gap:9px; border:1px solid var(--edge); background:var(--panel)
 }
-.race-board [data-self=true] { border-color:#b5ff49aa; background:#1e281d }
-.race-board .rank { font:700 16px var(--mono); color:#979cad }
+.race-board [data-self=true] { border-color:var(--mint-line); background:var(--mint-dim) }
+.race-board .rank { font:700 16px var(--mono); color:var(--muted) }
 .race-board [data-ranked=true] .rank,.race-board [data-ranked=true] b { color:var(--green) }
 .race-board strong,.race-roster strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px }
 .race-board [role=listitem]>div { min-width:0 }
-.race-board small { display:block; font:11px var(--mono); color:#a8acc0; margin:3px 0 0 }
-.race-board .progress { text-align:right; font:12px var(--mono); color:#efeaff }
+.race-board small { display:block; font:11px var(--mono); color:var(--muted); margin:3px 0 0 }
+.race-board .progress { text-align:right; font:12px var(--mono); color:var(--text) }
 @media(min-width:721px) {
-  .race-arena .workspace { height:calc(100svh - 255px) }
+  .race-arena .workspace { height:calc(100svh - 247px) }
 }
 @media(max-width:1150px) {
   .race-strip .race-board { grid-template-columns:repeat(3,minmax(0,1fr)) }
@@ -53,6 +64,9 @@
 }
 @media(max-width:540px) {
   .race-panel { padding:22px 16px }
+  .race-panel .race-info { flex-wrap:wrap }
+  .race-panel .race-roster strong { min-width:0; font-size:13px }
+  .race-panel .race-roster .host,.race-panel .race-roster em,.race-panel .race-roster .presence { font-size:10px }
   .race-roster li { gap:6px }
   .race-board [role=listitem] { padding:7px; gap:4px; grid-template-columns:auto 1fr }
   .race-board .progress { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between }

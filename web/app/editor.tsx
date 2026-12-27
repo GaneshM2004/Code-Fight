@@ -92,11 +92,11 @@ export function Editor({room, shared, inputKind, language, locked, record, onRea
       if (disposed || !container.current) return;
       editor.defineTheme("arena", {
         base: "vs-dark", inherit: true, rules: [
-          {token:"keyword", foreground:"c49aff"}, {token:"comment", foreground:"80899e"},
-          {token:"string", foreground:"c4ee86"}, {token:"number", foreground:"ffb578"},
+          {token:"keyword", foreground:"97baff"}, {token:"comment", foreground:"86969f"},
+          {token:"string", foreground:"7ddab8"}, {token:"number", foreground:"f4c690"},
         ],
-        colors: {"editor.background":"#101119", "editor.lineHighlightBackground":"#191b26",
-          "editorLineNumber.foreground":"#65697f", "editorCursor.foreground":"#b5ff49"},
+        colors: {"editor.background":"#101417", "editor.lineHighlightBackground":"#191f24",
+          "editorLineNumber.foreground":"#74818b", "editorCursor.foreground":"#55e2b3"},
       });
       instance.current = editor.create(container.current, {
         model:null, theme:"arena", automaticLayout:true, minimap:{enabled:false}, readOnly:true,

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Swords, Trophy } from "lucide-react";
+import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Trophy } from "lucide-react";
 import { Editor, languages, type Language } from "./editor";
-import { Fighter } from "./scenery";
+import { PaneDivider } from "./pane-divider";
+import { Brand } from "./scenery";
 import { useRoom, type Room, type Player } from "./use-room";
 import { Recorder, type Operation } from "./recorder";
 import { ReplayButton } from "./replay";
@@ -34,7 +35,7 @@ export function RaceBoard({players,seat,ended=false}:{players:Player[];seat?:num
 function Score({name, side, player, total}: {name:string; side:"left"|"right"; player?:Player; total:number}) {
   const passed = player?.passed ?? 0;
   return <div className={"score " + side}>
-    <div className="portrait"><Fighter side={side}/></div>
+    <div className="portrait" aria-hidden="true">{name.slice(0,2).toUpperCase()}</div>
     <div className="stats">
       <div className="identity"><strong>{name}</strong><small>{side === "left" ? "You" : "Rival"}</small></div>
       <div className="meter">{Array.from({length:total}, (_,i) =>
@@ -190,7 +191,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
 
   return <div className={race ? "arena race-arena" : "arena"}>
     <header>
-      <div className="brand"><Swords size={29}/><span>CODE<b>FIGHT</b></span></div>
+      <Brand/>
       <span className="room-label">{race ? "Race" : room.mode === "PRIVATE" ? "Private" : "Random"} room · {room.id.slice(0,8)}</span>
       <div className="connection" data-online={connected}>{ended ? "Round over" : connected ? "Connected" : "Reconnecting…"}</div>
       <button className="leave" disabled={phase==="SETTLING"} onClick={() => ended || done ? exit() : confirm.current?.showModal()}>
@@ -218,7 +219,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
       </section>}
       <div className="workspace">
         <section className="problem-pane">
-          <div className="pane-bar"><Braces size={18}/>Problem<span>{problem?.difficulty}</span></div>
+          <div className="pane-bar"><Braces size={17}/>Problem<span data-tier={problem?.difficulty}>{problem?.difficulty}</span></div>
           <div className="statement">{problem ? <>
             <h1>{problem.title}</h1>
             <p>{problem.statement}</p>
@@ -235,8 +236,9 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             {problem.constraints.split(" | ").map(line => <div className="limit" key={line}>{line}</div>)}
           </> : <><h1>Match found</h1><p>Waiting for both editors to load…</p></>}</div>
         </section>
+        <PaneDivider/>
         <section className="solution-pane">
-          <div className="pane-bar"><CodeXml size={18}/>{languages[language][2]}
+          <div className="pane-bar file-bar"><CodeXml size={18}/>{languages[language][2]}
             <select aria-label="Language" value={language} onChange={e => {
               setLanguage(e.target.value as Language);
               sessionStorage.setItem("lang:"+room.id,e.target.value);

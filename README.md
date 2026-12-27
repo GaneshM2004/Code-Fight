@@ -19,8 +19,17 @@ Code Fight is a real-time coding arena built with Java 21, Spring Boot, PostgreS
 | [6.1 · Run code](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1) | Test both public examples or try custom input privately before submitting. |
 | [6.1.1 · Run code startup check](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1.1) | Detect an outdated local API and explain how to restore test runs. |
 | [7 · Shared practice and chat](https://github.com/GaneshM2004/Code-Fight/tree/milestone-7) | Take turns coding in Monaco, chat, run examples, submit as a team and vote on the next question. |
+| [8 · Workspace redesign](https://github.com/GaneshM2004/Code-Fight/tree/milestone-8) | Resize the problem and editor panes, run tests alongside your code and use group chat beside the roster on wider screens. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
+
+## Coding workspace
+
+Drag the divider between the problem and Monaco to give either pane more room. With the divider focused, use the left and right arrow keys to adjust the width by two percentage points. Double-click the divider or press Enter to restore the default 37% problem width. Your browser remembers the split locally. On screens up to 720 pixels wide, the problem and editor stack vertically.
+
+Open **Public tests** to compare your output with both examples or **Custom input** to try your own case. **Run code** runs the selected tests. **Submit code** still checks the ten hidden tests.
+
+Milestone 8 uses the Milestone 7 API and database unchanged. The local launcher installs the new Inter font dependency if needed. For a manual upgrade, run `npm.cmd ci` in `web` before starting the frontend.
 
 ## Difficulty and round length
 
@@ -57,7 +66,7 @@ Only you can see your test results. The clock keeps running. **Submit code** is 
 
 The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster changes on a PostgreSQL room row. Active members keep their room alive. After 30 seconds without a heartbeat, another active member can take over as host in join order. A handoff revokes the old link. Offline members without active seats are cleaned up after two minutes. Empty rooms close. Set `ARENA_RACES_ENABLED=false` to pause new race admissions while existing rooms finish. The default is enabled.
 
-**Upgrading to Milestone 7** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies pending migrations automatically, including [V7 for races](src/main/resources/db/migration/V7__private_races.sql), [V8 for private runs](src/main/resources/db/migration/V8__private_code_runs.sql) and [V9 for practice](src/main/resources/db/migration/V9__group_practice.sql). Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
+**Upgrading from a version before Milestone 7** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies pending migrations automatically, including [V7 for races](src/main/resources/db/migration/V7__private_races.sql), [V8 for private runs](src/main/resources/db/migration/V8__private_code_runs.sql) and [V9 for practice](src/main/resources/db/migration/V9__group_practice.sql). Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
 
 ## Practice together
 

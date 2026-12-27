@@ -1,54 +1,59 @@
 .team-invite .share { width:100%; margin-top:16px; font:13px var(--mono) }
-.chat-notice { font-size:12px; margin-bottom:8px; color:#c7a7ff }
-.practice .practice-label { margin-right:auto; color:#d1baff; font:13px var(--mono) }
-.practice .workspace { grid-template-columns:minmax(255px,29fr) minmax(390px,49fr) minmax(255px,22fr);
-  gap:14px; margin:0 2.5vw 20px; min-height:540px; height:calc(100svh - 170px) }
-.practice .team-bar,.team-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:15px 2.5vw; font-size:13px }
+.chat-notice { font-size:12px; margin-bottom:8px; color:var(--blue) }
+.practice .practice-label { margin-right:auto; color:var(--body); font:13px var(--mono) }
+.practice .workspace { margin:0 2vw 18px; min-height:460px; height:calc(100svh - 152px) }
+@media(min-width:1021px) {
+  .practice .workspace { grid-template-columns:minmax(246px,var(--problem-share,37fr)) 14px minmax(370px,var(--code-share,63fr)) clamp(260px,21vw,360px) }
+  .practice .team-chat { margin-left:14px }
+}
+.practice .team-bar,.team-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 2vw; font-size:13px }
 .team-bar strong { color:var(--green); margin-right:6px }
-.team-bar button,.team-member { background:#1c1e29; border:1px solid #393b4c; border-radius:8px; padding:8px 10px; font:12px var(--mono); color:#e4e5f2 }
+.team-bar button,.team-member { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font:500 12px var(--sans); color:var(--body) }
 .team-member { display:flex; align-items:center; gap:6px; min-height:38px; overflow-wrap:anywhere; flex-wrap:wrap }
-.team-member[data-writer=true] { border-color:#9cdd49; color:var(--green) }
+.team-member[data-writer=true] { border-color:var(--mint-line); color:var(--green) }
 .team-member button { border:none; padding:2px; color:#c8a6ff; font-weight:700 }
-.team-bar .next-vote { margin-left:auto; color:#d6c2ff; border-color:#624a88 }
-.team-bar button:enabled:hover,.drawer-toggle:hover { color:var(--green); background:#282c32 }
+.team-bar .next-vote { margin-left:auto; color:var(--blue); border-color:var(--border) }
+.team-bar button:enabled:hover,.drawer-toggle:hover { color:var(--green); background:var(--mint-dim) }
 .practice .statement { padding:20px }
-.practice .statement h1 { font-size:25px }
-.practice .statement p { font-size:15px }
+.practice .statement h1 { font-size:22px }
+.practice .statement p { font-size:14px }
 .team-error,.team-confirm { margin:0 2.5vw 10px; color:#ffbd8e; font-size:14px }
-.team-result { max-height:150px; overflow:auto; font:13px/1.6 var(--mono); color:#eceefa; margin:0 0 12px }
-.team-result b { color:#cbaafa }
+.team-result { max-height:150px; overflow:auto; font:13px/1.6 var(--mono); color:var(--text); margin:0 0 12px }
+.team-result b { color:var(--blue) }
 .team-result span { color:#ffbf80 }
 .team-result pre { color:var(--green); margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere }
-.group-chat { display:flex; flex-direction:column; background:#12131d; border:1px solid #303245; border-radius:14px;
+.group-chat { display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--edge); border-radius:12px;
   text-align:left; min-width:0; min-height:0; overflow:hidden; font-size:13px }
-.chat-status { margin:16px 0; font-size:13px; color:#b6bace }
-.race-panel .group-chat { margin-top:18px; max-height:340px }
-.race-panel .chat-log { max-height:140px }
+.chat-status { margin:16px 0; font-size:13px; color:var(--muted) }
+.race-shell .group-chat { min-height:320px; max-height:660px; align-self:stretch; border-radius:16px }
+.race-shell .chat-log { height:0; min-height:100px }
+@media(max-width:839px) {
+  .race-shell .group-chat { height:340px }
+}
 .chat-title,.chat-line>div,.chat-members>div,.chat-compose { display:flex; align-items:center; gap:8px }
-.chat-title { font-size:15px; font-weight:700; background:#191b26; padding:15px; border-bottom:1px solid #2d3041 }
-.chat-title svg { color:#cbaaff }
-.group-chat .chat-title small { margin:0 0 0 auto; color:#b6bdd2; font:11px var(--mono) }
-.chat-members { padding:10px 14px; color:#cacfe4; font-size:12px; border-bottom:1px solid #2d3041; overflow:auto; max-height:150px }
+.chat-title { font-size:14px; font-weight:590; background:var(--surface); min-height:49px; padding:12px 15px; border-bottom:1px solid var(--edge) }
+.chat-title svg { color:var(--blue) }
+.group-chat .chat-title small { margin:0 0 0 auto; color:var(--muted); font:11px var(--mono) }
+.chat-members { padding:10px 14px; color:var(--body); font-size:12px; border-bottom:1px solid var(--edge); overflow:auto; max-height:150px }
 .chat-members summary { cursor:pointer }
 .chat-members>div { margin-top:9px; flex-wrap:wrap }
 .chat-members span { overflow-wrap:anywhere; margin-right:auto }
-.group-chat .chat-members button,.group-chat .chat-line button { font-size:11px; color:#caafff; text-decoration:underline; padding:3px }
-.chat-log { flex:1; overflow:auto; min-height:60px; padding:16px 14px; color:#aeb4ca; line-height:1.55; scrollbar-color:#42455a transparent }
-.chat-line { margin-bottom:14px; overflow-wrap:anywhere; color:#eceefc }
+.group-chat .chat-members button,.group-chat .chat-line button { font-size:11px; color:var(--blue); text-decoration:underline; padding:3px }
+.chat-log { flex:1; overflow:auto; min-height:60px; padding:16px 14px; color:var(--muted); line-height:1.55; scrollbar-color:var(--border) transparent }
+.chat-line { margin-bottom:14px; overflow-wrap:anywhere; color:var(--text) }
 .chat-line:last-child { margin-bottom:0 }
-.chat-line b { font:600 12px var(--mono); color:#cba5ff; min-width:0 }
+.chat-line b { font:600 12px var(--mono); color:var(--blue); min-width:0 }
 .chat-line[data-mine=true] b { color:var(--green) }
 .chat-line span { white-space:pre-wrap }
 .chat-line em,.group-chat [role=alert] { color:#ffbd8e; padding:4px 8px }
 .chat-line button { margin-left:auto }
-.chat-compose { margin:10px; padding:5px; border-radius:10px; background:#0b0c14; border:1px solid #3a3d51 }
+.chat-compose { margin:10px; padding:5px; border-radius:10px; background:var(--canvas); border:1px solid var(--border) }
 .chat-compose input { flex:1; padding:7px; font-size:14px }
 .chat-compose button { width:34px; height:34px; background:var(--green); color:#171a16; border-radius:7px }
 .drawer-toggle,.drawer-close { display:none }
 @media(max-width:1020px) {
-  .practice .workspace { grid-template-columns:minmax(260px,36fr) minmax(0,64fr) }
   .drawer-toggle { display:flex; position:fixed; bottom:14px; right:16px; z-index:4; padding:10px 17px;
-    border:1px solid #8766bc; background:#322447; border-radius:16px; color:#eddcff; font-weight:600 }
+    border:1px solid var(--border); background:var(--raised); border-radius:10px; color:var(--text); font-weight:600 }
   .drawer-toggle b { color:var(--green) }
   .drawer-close { display:flex }
   .team-chat { position:fixed; z-index:5; bottom:12px; right:12px; width:min(380px,calc(100vw - 24px)); height:min(560px,80svh); box-shadow:0 4px 50px #000b }
@@ -60,8 +65,8 @@
   .practice .practice-label { display:none }
 }
 @media(max-width:720px) {
-  .practice .workspace { grid-template-columns:minmax(0,1fr); height:auto; margin-inline:12px }
-  .practice .connection { margin-left:auto }
+  .practice .workspace { margin-inline:12px; height:auto; grid-template-rows:auto auto }
+  .practice .connection { margin:0 auto 0 0 }
   .practice .team-bar { padding:10px 12px; font-size:12px }
   .team-bar strong { width:100% }
   .team-bar .next-vote { margin-left:0 }

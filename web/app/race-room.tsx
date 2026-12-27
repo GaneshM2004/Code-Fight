@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Crown, Flag, LogOut, Swords, Users } from "lucide-react";
+import { Check, Copy, Crown, Flag, LogOut, Users } from "lucide-react";
 import { ApiError, request, duration, tiers, type Tier } from "./api";
 import { Arena, RaceBoard } from "./arena";
 import type { Player } from "./use-room";
-import { Scenery } from "./scenery";
+import { Brand } from "./scenery";
 import { Chat, useGroup } from "./group";
 import { Practice } from "./practice";
 import { ReplayButton } from "./replay";
@@ -115,15 +115,15 @@ export function RaceRoom({id,handle,record,exit}:Props) {
 
   return <div className="shell race-shell">
     <header>
-      <div className="brand"><Swords size={31}/><span>CODE<b>FIGHT</b></span></div>
+      <Brand/>
       <button className="leave" disabled={busy} onClick={()=>gone || !room ? exit() : act("leave")}>
         <LogOut size={16}/>{gone || !room ? "Lobby" : "Leave group"}
       </button>
     </header>
     <main>
-      <Scenery/>
+
       <section className="panel race-panel" aria-label={room?.practice ? "Practice room" : "Race room"}>
-        <div className="kicker"><i/> Private group <i/></div>
+        <div className="kicker"><Users size={15}/> Private group</div>
         <h1>{room?.practice ? "Practice room" : "Race room"}</h1>
         {gone ? <p>This room or session has expired. Return to the lobby to play again.</p> :
           !room ? <p>{offline ? "Reconnecting…" : "Loading players…"}</p> : <>
@@ -172,7 +172,7 @@ export function RaceRoom({id,handle,record,exit}:Props) {
               "Mark yourself ready and wait for the host."}</p>
           </>}
           {!room.practice && room.collaboration && me?.host && !room.playing &&
-            <button className="action" disabled={busy} onClick={()=>{
+            <button className="switch-practice" disabled={busy} onClick={()=>{
               if (confirm("Switch to untimed practice? The race link will expire. Everyone must confirm sharing a fresh starter.")) void act("practice");
             }}>Switch to practice</button>}
           {me?.host && <div className="race-invite">
@@ -189,7 +189,6 @@ export function RaceRoom({id,handle,record,exit}:Props) {
               {room.linkExpiry && <button disabled={busy} onClick={()=>act("revoke")}>Revoke link</button>}
             </div>
           </div>}
-          {room.collaboration && !room.playing && <Chat group={group}/>}
           {!room.practice && room.results.length>0 && <>
             <h3>Round {room.round} · {room.reason==="SOLVED" ? "Results" : room.reason==="NO_SOLVES" ? "No winner" : "Canceled"}</h3>
             <RaceBoard players={room.results} ended/>
@@ -199,6 +198,7 @@ export function RaceRoom({id,handle,record,exit}:Props) {
           {error && <p role="alert">{error}</p>}
         </>}
       </section>
+      {!gone && room?.collaboration && !room.playing && <Chat group={group}/>}
     </main>
   </div>;
 }

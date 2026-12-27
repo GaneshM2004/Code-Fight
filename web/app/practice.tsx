@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Braces, CodeXml, Flag, LogOut, Play, Users } from "lucide-react";
+import { Braces, CodeXml, Flag, LogOut, Play } from "lucide-react";
+import { PaneDivider } from "./pane-divider";
+import { Brand } from "./scenery";
 import { Editor, languages } from "./editor";
 import { Examples, verdicts } from "./arena";
 import { publicCases } from "./test-console";
@@ -87,7 +89,7 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
   const votes=voters.filter(p=>p.voted).length;
   return <div className="arena practice">
     <header>
-      <div className="brand"><Users size={24}/><span>CODE<b>FIGHT</b></span></div>
+      <Brand/>
       <span className="practice-label">Practice · Untimed</span>
       <div className="connection" data-online={online}>{online ? dirty ? "Saving…" : "Synced · r"+d.revision : "Reconnecting…"}</div>
       {me?.host && <button className="leave" onClick={invite}>Invite</button>}
@@ -118,7 +120,7 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
     </div>}
     <div className="workspace">
       <section className="problem-pane">
-        <div className="pane-bar"><Braces size={16}/>Problem<span>{problem.difficulty}</span></div>
+        <div className="pane-bar"><Braces size={16}/>Problem<span data-tier={problem.difficulty}>{problem.difficulty}</span></div>
         <div className="statement">
           <h1>{problem.title}</h1>
           <p>{problem.statement}</p>
@@ -127,6 +129,7 @@ export function Practice({invite,group,draft:d,leave,finish,error}:Props) {
           <h3>Constraints</h3>{problem.constraints.split(" | ").map(x=><div key={x} className="limit">{x}</div>)}
         </div>
       </section>
+      <PaneDivider/>
       <section className="solution-pane">
         <div className="pane-bar"><CodeXml size={17}/>{languages[d.language][2]}
           <select aria-label="Language" disabled={blocked} value={d.language} onChange={e=>act("language",{language:e.target.value})}>

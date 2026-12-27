@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleHelp, Copy, Dices, Link2, Pause, Play, Swords, UserRound, X } from "lucide-react";
-import { Scenery } from "./scenery";
+import { Check, CircleHelp, Copy, Shuffle, Link2, Pause, Play, Search, UserRound, X, ArrowRight, CodeXml, Users, Braces, CheckCircle2 } from "lucide-react";
+import { Brand, Intro } from "./scenery";
 import { ReplayButton } from "./replay";
 import { Arena } from "./arena";
 import { preloadEditor } from "./editor";
@@ -45,7 +45,7 @@ function RivalSearch({pairing}:{pairing:boolean}) {
     <div className="rival-radar" data-paused={paused} aria-hidden="true">
       <div className="radar-sweep"/>
       <i/><i/><i/>
-      <Swords size={26}/>
+      <Search size={23}/>
     </div>
     <button className="radar-control" type="button" onClick={()=>{
       setPaused(!paused);
@@ -226,34 +226,36 @@ export default function Home() {
   }
 
   const title = hosting ? "Room ready" : !idle ? "Finding rival" :
-    practice ? incoming ? "Join practice" : "Solve together" : group ? incoming ? "Join a race" : "Host a race" : incoming ? "Join a duel" : "Enter the arena";
+    incoming ? practice ? "Join practice" : group ? "Join a race" : "Join a duel" : "Match setup";
 
   return <div className="shell">
     <header>
-      <div className="brand"><Swords size={31} strokeWidth={2.5} /><span>CODE<b>FIGHT</b></span></div>
-      <button className="help" onClick={() => how.current?.showModal()}><CircleHelp size={17} />How it works</button>
+      <Brand/>
+      <div className="top-tools">
+        <span className="status" data-ready={online} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span>
+        <button className="help" aria-label="How it works" onClick={() => how.current?.showModal()}><CircleHelp size={17} />How it works</button>
+      </div>
     </header>
-    <main>
-      <Scenery />
-      <section className="panel" aria-label="Matchmaking">
-        <div className="kicker"><i /> {group && idle ? practice ? "Untimed practice" : "Private group race" : "1v1 coding duel"} <i /></div>
-        <h1 aria-live="polite">{title}</h1>
+    <main className="lobby-layout" data-waiting={!idle || !!incoming}>
+      <Intro group={group} practice={practice}/>
+      <section className="panel setup" aria-label="Matchmaking">
+        <h2 aria-live="polite">{title}</h2>
         {idle ? <form onSubmit={e => {e.preventDefault(); void act(group ? incoming ? "races/join" : "races" : incoming ? "invites/redeem" : "queue");}}>
           {!incoming && racesEnabled && <div className="mode-switch" role="group" aria-label="Game mode">
-            <button type="button" disabled={pending} aria-pressed={!group} onClick={()=>{setGroup(false);setPractice(false);}}>1v1 duel</button>
-            <button type="button" disabled={pending} aria-pressed={group && !practice} onClick={()=>{setGroup(true);setPractice(false);}}>Group race</button>
+            <button type="button" disabled={pending} aria-pressed={!group} onClick={()=>{setGroup(false);setPractice(false);}}><UserRound size={16}/>1v1 duel</button>
+            <button type="button" disabled={pending} aria-pressed={group && !practice} onClick={()=>{setGroup(true);setPractice(false);}}><Users size={16}/>Group race</button>
             {collaboration && <button type="button" disabled={pending} aria-pressed={practice} onClick={()=>{
               setGroup(true);setPractice(true);setCapacity(n=>Math.min(6,n));
-            }}>Practice</button>}
+            }}><Braces size={16}/>Practice</button>}
           </div>}
           <label htmlFor="handle">Your handle</label>
           <div className="field">
             <UserRound size={18}/>
             <input id="handle" ref={input} required minLength={2} maxLength={24} pattern="[A-Za-z0-9_]{2,24}"
               title="Use 2–24 letters, numbers or underscores" spellCheck={false} autoComplete="off"
-              placeholder="e.g. byte_ninja" readOnly={!!view} value={view?.handle ?? handle}
+              placeholder="e.g. byte_runner" readOnly={!!view} value={view?.handle ?? handle}
               onChange={e => setHandle(e.target.value)} />
-            {!view && <button type="button" aria-label="Random handle" title="Random handle" onClick={randomize}><Dices size={19} /></button>}
+            {!view && <button type="button" aria-label="Random handle" title="Random handle" onClick={randomize}><Shuffle size={16} /></button>}
           </div>
           {incoming ? preview ? <>
             {practice ? <p>{tiers[preview.difficulty]} difficulty · Untimed shared editor</p> : <RoundSettings settings={preview}/>}
@@ -264,11 +266,12 @@ export default function Home() {
               setPreviewAttempt(n => n+1);
             }}>Retry preview</button> : <p>Checking room settings…</p>
           : <fieldset className="tiers" disabled={pending}>
-              <legend>Difficulty <span>{practice ? "Untimed" : (group ? "Race" : "Quick duel")+" · "+duration[difficulty]}</span></legend>
+              <legend>Difficulty <span>{practice ? "Untimed" : duration[difficulty]}</span></legend>
               <div>{(Object.keys(tiers) as Tier[]).map(tier =>
                 <button type="button" key={tier} aria-pressed={difficulty===tier}
                   onClick={()=>{setDifficulty(tier);setMinutes(0);}} aria-label={tiers[tier]}>
-                  {tiers[tier]}<span>{practice ? "" : tier==="ANY" ? "Mixed" : duration[tier]}</span>
+                  <b>{tier!=="ANY" && <i data-level={tier}/>}{tiers[tier]}</b>
+                  {!practice && <span>{tier==="ANY" ? "Mixed" : duration[tier]}</span>}
                 </button>)}</div>
             </fieldset>}
           {group && !incoming && <label className="race-capacity">Player limit
@@ -277,12 +280,12 @@ export default function Home() {
             </select>
           </label>}
           <button className="action primary" disabled={pending || online !== true || (!!incoming && !preview)}>
-            <Swords size={20}/>{practice ? incoming ? "Join practice" : "Create practice" : group ? incoming ? "Join race" : "Create race" : incoming ? "Join private room" : "Find opponent"}
+            {practice ? incoming ? "Join practice" : "Create practice" : group ? incoming ? "Join race" : "Create race" : incoming ? "Join private room" : "Find opponent"}<ArrowRight size={17}/>
           </button>
           {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setGroup(false); setPractice(false); setMessage(""); }}>Back to lobby</button>
             : group ? null : <div className="private-actions">
               <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
-                <Link2 size={20}/> Create private room
+                <Link2 size={16}/> Create private room
               </button>
               <select aria-label="Private round duration" value={minutes} disabled={pending}
                 onChange={e=>setMinutes(Number(e.target.value))}>
@@ -296,11 +299,11 @@ export default function Home() {
               sessionStorage.setItem("replayOptIn",e.target.checked ? "yes":"no");
             }}/>
             <span>Save my private replay
-              <span>Editor edits, timing and tab visibility for this guest session (up to 2 hours).</span>
+              <span>Records edits, timing and tab visibility for up to 2 hours.</span>
             </span>
           </label>}
           {view && !practice && <ReplayButton/>}
-          <small>{view ? "Guest session active" : "No sign-up required"}</small>
+
         </form> : hosting ? <>
           {view?.settings && <RoundSettings settings={view.settings}/>}
           <p>Share this single-use link. Keep this tab open while your rival joins.</p>
@@ -324,13 +327,17 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.7</span></footer>
+    <footer>
+      <span><CodeXml size={16}/> C <i/> C++20 <i/> Java 21 <i/> Python 3 <i/> PyPy3</span>
+      <span><CheckCircle2 size={14}/>{view ? "Guest session active" : "No sign-up required"}</span>
+    </footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>
       <p>Choose a temporary handle. Your guest session lasts two hours. Joining or waiting for a duel renews a session that would expire too soon.</p>
       <p>Select a difficulty or choose Any to match across tiers. Easy rounds last 10 minutes, Medium rounds 30 minutes and Hard rounds 60 minutes. Any uses the selected problem’s time limit. Private rooms use the same limits on Auto. Hosts can also set a fixed timer. Links expire after ten minutes. Keep this tab open to stay available.</p>
       <p>Group races support 2 to 8 friends. Share the 15-minute link, mark yourself ready and let the host start. The first correct submission wins. Everyone else can finish until time runs out.</p>
+      <p>In Practice, 2 to 6 teammates share a draft after confirming access. Take turns editing, run examples and submit together. A majority vote switches problems and clears shared drafts.</p>
       <p>When both editors load, a countdown starts your duel. Submit a solution to run it against ten hidden tests. Your opponent sees your progress and verdict, never your source.</p>
       <p>Type your solution in the editor. Pasting and dropping code are disabled in every duel.</p>
       <p>Opt in to replay your own code and qualify for Clean Solve. The badge requires an accepted solution with matching edits and no hidden interval over 10 seconds. Missing data is unverified. Recording never changes the winner.</p>

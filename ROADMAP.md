@@ -1,6 +1,6 @@
 # Code Fight · Roadmap after Milestone 4
 
-**Milestones 5 through 7 are implemented.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
+**Milestones 5 through 8 are implemented.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
 
 | Lobby choice | Players | Editor and scoring | Communication |
 | --- | --- | --- | --- |
@@ -95,6 +95,10 @@ Show chat beside the editor on desktop and in a drawer with an unread count on m
 - Give messages server sequence IDs and deduplicate client retries. Keep the last 100 messages in a capped Redis stream with a two-hour maximum age. Trim by age and count, expire idle keys, and clear room data when the room closes. Use Pub/Sub for live delivery and the stream for reconnect catch-up. Keep chat out of replay logs and competitive frames.
 
 **Release checks** — Run three browsers with a shared document. Transfer control during a network interruption, reject stale edits, reconnect to matching text and verify the judged revision. Test outsider reads, removed members, message flooding, HTML input, duplicate sends, session expiry and cleanup. Confirm that a race-to-practice transition never imports anyone's private source.
+
+## 8 · Workspace redesign
+
+The lobby, duels, races and practice rooms share a dark theme and consistent controls. On desktop, players can resize the problem and editor panes without losing the active Monaco draft. On phones the panels stack so the test console and submission controls remain accessible. The layout preference stays in the browser.
 
 ## Rollout and measurement
 

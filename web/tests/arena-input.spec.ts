@@ -48,6 +48,64 @@ async function openDuel(page:Page,record:boolean,problem?:object) {
   await expect(page.getByRole("button",{name:"Submit code"})).toBeEnabled({timeout:15000});
 }
 
+
+test("resizing preserves the Monaco draft and remembers the split on desktop",async ({page})=>{
+  await page.setViewportSize({width:1280,height:760});
+  await openDuel(page,false,{
+    title:"Sum of Subarray Minimums",difficulty:"HARD",inputKind:"ARRAY",
+    statement:"Return the sum of subarray minimums.",input:"2\n4\n3 1 2 4\n2\n-2 -2",
+    output:"17\n-6",constraints:"1 <= n <= 6000",
+  });
+  const bar=page.getByRole("separator",{name:"Problem width"});
+  const width=()=>page.locator(".problem-pane").evaluate(el=>el.getBoundingClientRect().width);
+  const model=()=>page.evaluate(()=>window.CodeFightMonaco?.editor.getModels()[0]?.getValue());
+  await expect.poll(model).toContain("int main");
+  await page.evaluate(()=>window.CodeFightMonaco!.editor.getModels()[0].setValue("// keep my draft"));
+  await page.getByRole("button",{name:"Custom input"}).click();
+  await page.locator(".custom-fields textarea").fill("2 5 9");
+  const before=await width();
+  const box=(await bar.boundingBox())!;
+  await page.mouse.move(box.x+box.width/2,box.y+120);
+  await page.mouse.down();
+  await page.mouse.move(box.x+110,box.y+140,{steps:8});
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(before+70);
+  await bar.press("ArrowLeft");
+  const saved=await bar.getAttribute("aria-valuenow");
+  await expect(page.locator(".custom-fields textarea")).toHaveValue("2 5 9");
+  expect(await model()).toBe("// keep my draft");
+  await page.reload();
+  await expect(bar).toHaveAttribute("aria-valuenow",saved!);
+  await expect.poll(model).toBe("// keep my draft");
+  await bar.press("End");
+  await expect(bar).toHaveAttribute("aria-valuenow","60");
+  await bar.dblclick();
+  await expect(bar).toHaveAttribute("aria-valuenow","37");
+  await page.setViewportSize({width:375,height:812});
+  await expect(bar).toBeHidden();
+  await expect(page.getByRole("button",{name:"Run code"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(375);
+  expect(await model()).toBe("// keep my draft");
+});
+
+test("all game modes fit phone and laptop widths without clipping actions",async ({page})=>{
+  await page.route("**/api/lobby",r=>r.fulfill({status:401,json:{}}));
+  await page.route("**/api/races",r=>r.fulfill({json:true}));
+  await page.route("**/api/groups",r=>r.fulfill({json:true}));
+  await page.goto("/");
+  await expect(page.getByRole("status")).toHaveText("Lobby online");
+  for (const [width,height] of [[320,700],[390,844],[768,1024],[820,820],[1280,720]]) {
+    await page.setViewportSize({width,height});
+    for (const [mode,action] of [["1v1 duel","Find opponent"],["Group race","Create race"],["Practice","Create practice"]]) {
+      await page.getByRole("button",{name:mode,exact:true}).click();
+      const submit=page.getByRole("button",{name:action,exact:true});
+      await expect(submit).toBeEnabled();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+      if (height>=720) await expect(submit).toBeInViewport();
+    }
+  }
+});
+
 test("Run code identifies an outdated API and preserves specific room errors", async ({page})=>{
   await openDuel(page,false,{
     title:"Sum of Subarray Minimums",difficulty:"HARD",inputKind:"ARRAY",
