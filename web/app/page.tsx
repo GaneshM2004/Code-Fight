@@ -11,7 +11,7 @@ import { ApiError, request, tiers, duration, type Tier } from "./api";
 import { RaceRoom, saveRaceLink } from "./race-room";
 import "./race.css";
 
-type Settings = { difficulty:Tier; minutes?:number | null; capacity?:number; members?:number; playing?:boolean };
+type Settings = { practice?:boolean; difficulty:Tier; minutes?:number | null; capacity?:number; members?:number; playing?:boolean };
 
 function RoundSettings({ settings }: { settings:Settings }) {
   return <p className="round-settings">{tiers[settings.difficulty]} difficulty · {settings.minutes ? settings.minutes+" min" : duration[settings.difficulty]}</p>;
@@ -66,6 +66,8 @@ export default function Home() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [handle, setHandle] = useState("");
+  const [practice,setPractice]=useState(false);
+  const [collaboration,setCollaboration]=useState(false);
   const [group,setGroup] = useState(false);
   const [racesEnabled,setRacesEnabled] = useState(false);
   const [capacity,setCapacity] = useState(4);
@@ -88,6 +90,7 @@ export default function Home() {
   useEffect(() => {
     setRecord(sessionStorage.getItem("replayOptIn")==="yes");
     void preloadEditor().catch(() => {});
+    void request<boolean>("groups").then(ok=>setCollaboration(ok===true)).catch(()=>{});
     void request<boolean>("races").then(enabled=>setRacesEnabled(enabled===true)).catch(()=>{});
     function readInvite() {
       const params = new URLSearchParams(window.location.hash.slice(1));
@@ -95,6 +98,7 @@ export default function Home() {
       if (!code) return;
       history.replaceState(history.state, "", "/");
       if (/^[a-zA-Z0-9_-]{43}$/.test(code)) {
+        setPractice(false);
         setGroup(!!params.get("race"));
         setPreview(null);
         setIncoming(code);
@@ -112,7 +116,7 @@ export default function Home() {
     if (!incoming) return;
     let active = true;
     request<Settings>(group ? "races/preview" : "invites/preview", { token:incoming })
-      .then(settings => { if (active) setPreview(settings); })
+      .then(settings => { if (active) { setPreview(settings); setPractice(!!settings.practice); } })
       .catch(error => {
         if (active) setMessage(error instanceof ApiError ? error.message : "Could not load room settings.");
       });
@@ -171,7 +175,7 @@ export default function Home() {
     try {
       if (!view) await request("guests", { handle });
       if (path==="races" || path==="races/join") {
-        const ticket=await request<{id:string;fragment?:string}>(path,incoming ? {token:incoming} : {difficulty,capacity});
+        const ticket=await request<{id:string;fragment?:string}>(path,incoming ? {token:incoming} : {difficulty,capacity,practice});
         if (ticket.fragment) saveRaceLink(ticket.id,ticket.fragment);
         setIncoming("");
         setView(await request<View>("lobby"));
@@ -208,7 +212,7 @@ export default function Home() {
 
   if (view?.state==="RACING" && view.raceId) {
     return <RaceRoom key={view.raceId} id={view.raceId} handle={view.handle} record={record}
-      exit={()=>{ setIncoming(""); setMessage(""); setGroup(false); setView(null); }}/>;
+      exit={()=>{ setIncoming(""); setMessage(""); setGroup(false); setPractice(false); setView(null); }}/>;
   }
 
   if (paired && view?.match) {
@@ -222,7 +226,7 @@ export default function Home() {
   }
 
   const title = hosting ? "Room ready" : !idle ? "Finding rival" :
-    group ? incoming ? "Join a race" : "Host a race" : incoming ? "Join a duel" : "Enter the arena";
+    practice ? incoming ? "Join practice" : "Solve together" : group ? incoming ? "Join a race" : "Host a race" : incoming ? "Join a duel" : "Enter the arena";
 
   return <div className="shell">
     <header>
@@ -232,12 +236,15 @@ export default function Home() {
     <main>
       <Scenery />
       <section className="panel" aria-label="Matchmaking">
-        <div className="kicker"><i /> {group && idle ? "Private group race" : "1v1 coding duel"} <i /></div>
+        <div className="kicker"><i /> {group && idle ? practice ? "Untimed practice" : "Private group race" : "1v1 coding duel"} <i /></div>
         <h1 aria-live="polite">{title}</h1>
         {idle ? <form onSubmit={e => {e.preventDefault(); void act(group ? incoming ? "races/join" : "races" : incoming ? "invites/redeem" : "queue");}}>
           {!incoming && racesEnabled && <div className="mode-switch" role="group" aria-label="Game mode">
-            <button type="button" disabled={pending} aria-pressed={!group} onClick={()=>setGroup(false)}>1v1 duel</button>
-            <button type="button" disabled={pending} aria-pressed={group} onClick={()=>setGroup(true)}>Group race</button>
+            <button type="button" disabled={pending} aria-pressed={!group} onClick={()=>{setGroup(false);setPractice(false);}}>1v1 duel</button>
+            <button type="button" disabled={pending} aria-pressed={group && !practice} onClick={()=>{setGroup(true);setPractice(false);}}>Group race</button>
+            {collaboration && <button type="button" disabled={pending} aria-pressed={practice} onClick={()=>{
+              setGroup(true);setPractice(true);setCapacity(n=>Math.min(6,n));
+            }}>Practice</button>}
           </div>}
           <label htmlFor="handle">Your handle</label>
           <div className="field">
@@ -249,7 +256,7 @@ export default function Home() {
             {!view && <button type="button" aria-label="Random handle" title="Random handle" onClick={randomize}><Dices size={19} /></button>}
           </div>
           {incoming ? preview ? <>
-            <RoundSettings settings={preview}/>
+            {practice ? <p>{tiers[preview.difficulty]} difficulty · Untimed shared editor</p> : <RoundSettings settings={preview}/>}
             {group && <p>{preview.members}/{preview.capacity} seats filled{preview.playing && " · Join the next round"}</p>}
           </> : message ?
             <button className="action" type="button" onClick={() => {
@@ -257,22 +264,22 @@ export default function Home() {
               setPreviewAttempt(n => n+1);
             }}>Retry preview</button> : <p>Checking room settings…</p>
           : <fieldset className="tiers" disabled={pending}>
-              <legend>Difficulty <span>{group ? "Race" : "Quick duel"} · {duration[difficulty]}</span></legend>
+              <legend>Difficulty <span>{practice ? "Untimed" : (group ? "Race" : "Quick duel")+" · "+duration[difficulty]}</span></legend>
               <div>{(Object.keys(tiers) as Tier[]).map(tier =>
                 <button type="button" key={tier} aria-pressed={difficulty===tier}
                   onClick={()=>{setDifficulty(tier);setMinutes(0);}} aria-label={tiers[tier]}>
-                  {tiers[tier]}<span>{tier==="ANY" ? "Mixed" : duration[tier]}</span>
+                  {tiers[tier]}<span>{practice ? "" : tier==="ANY" ? "Mixed" : duration[tier]}</span>
                 </button>)}</div>
             </fieldset>}
           {group && !incoming && <label className="race-capacity">Player limit
             <select value={capacity} disabled={pending} onChange={e=>setCapacity(Number(e.target.value))}>
-              {[2,3,4,5,6,7,8].map(n=><option key={n} value={n}>{n} players</option>)}
+              {[2,3,4,5,6,7,8].slice(0,practice ? 5 : 7).map(n=><option key={n} value={n}>{n} players</option>)}
             </select>
           </label>}
           <button className="action primary" disabled={pending || online !== true || (!!incoming && !preview)}>
-            <Swords size={20}/>{group ? incoming ? "Join race" : "Create race" : incoming ? "Join private room" : "Find opponent"}
+            <Swords size={20}/>{practice ? incoming ? "Join practice" : "Create practice" : group ? incoming ? "Join race" : "Create race" : incoming ? "Join private room" : "Find opponent"}
           </button>
-          {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setGroup(false); setMessage(""); }}>Back to lobby</button>
+          {incoming ? <button className="action" type="button" onClick={() => { setIncoming(""); setGroup(false); setPractice(false); setMessage(""); }}>Back to lobby</button>
             : group ? null : <div className="private-actions">
               <button type="button" className="action" disabled={pending || online !== true} onClick={() => act("invites")}>
                 <Link2 size={20}/> Create private room
@@ -283,7 +290,7 @@ export default function Home() {
                 {[10,20,30,60].map(value=><option key={value} value={value}>{value} min</option>)}
               </select>
             </div>}
-          <label className="opt-in">
+          {practice ? <p>Share one editor, take turns coding and chat with up to five friends. No ranking or replay.</p> : <label className="opt-in">
             <input type="checkbox" checked={record} disabled={pending} onChange={e=>{
               setRecord(e.target.checked);
               sessionStorage.setItem("replayOptIn",e.target.checked ? "yes":"no");
@@ -291,8 +298,8 @@ export default function Home() {
             <span>Save my private replay
               <span>Editor edits, timing and tab visibility for this guest session (up to 2 hours).</span>
             </span>
-          </label>
-          {view && <ReplayButton/>}
+          </label>}
+          {view && !practice && <ReplayButton/>}
           <small>{view ? "Guest session active" : "No sign-up required"}</small>
         </form> : hosting ? <>
           {view?.settings && <RoundSettings settings={view.settings}/>}
@@ -317,7 +324,7 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
       </section>
     </main>
-    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.6</span></footer>
+    <footer><span className={online ? "ok" : ""} role="status">{online === null ? "Connecting" : online ? "Lobby online" : "Reconnecting"}</span><span>Code Fight / v0.7</span></footer>
     <dialog ref={how}>
       <button className="close" aria-label="Close" onClick={() => how.current?.close()}><X/></button>
       <h2>How it works</h2>

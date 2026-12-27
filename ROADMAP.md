@@ -1,11 +1,11 @@
 # Code Fight · Roadmap after Milestone 4
 
-**Milestones 5 and 6 are implemented. Milestone 7 is planned.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
+**Milestones 5 through 7 are implemented.** The numbers here are starting choices, not measured capacity. Keep one-click 1v1 as the default. Add private group rooms first so a small community can organize games without splitting the public queue.
 
 | Lobby choice | Players | Editor and scoring | Communication |
 | --- | --- | --- | --- |
 | Quick duel | 2 | Private drafts, first accepted submission wins | Existing progress and verdicts |
-| Group race | 2–8 by invitation | Private drafts, one common problem, live standings | Lobby and post-round chat only once chat ships |
+| Group race | 2–8 by invitation | Private drafts, one common problem, live standings | Lobby and post-round chat |
 | Practice together | 2–6 by invitation | One shared solution, no individual winner | Room chat throughout, request control and hand off |
 
 A host can reuse a room for another round, switch difficulty or move from a race to practice. Require fresh confirmation from everyone before collaboration begins. Always start practice with a clean starter. Never copy a competitive draft, replay or compiler diagnostic into a group room.
@@ -106,4 +106,4 @@ Ship each milestone behind a separate switch. Preserve the original duel path th
 | 6 | Join-to-ready latency, oldest judge job, verdict p95 by language, incorrect placements, disconnect recovery |
 | 7 | Edit propagation p95, resync count, conflicting writers, duplicate messages, unauthorized deliveries and expired data |
 
-The next milestone adds group practice and chat using the existing catalog and roster.
+Milestone 7 uses the existing roster and catalog. See [practice instructions](README.md#practice-together) and [team execution](runner/README.md#team-execution) for the shipped behavior. Concurrent typing remains a future experiment.

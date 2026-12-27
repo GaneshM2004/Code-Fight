@@ -12,7 +12,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/races")
 class RaceApi {
-    record Create(String difficulty,int capacity) {}
+    record Create(String difficulty,int capacity,boolean practice) {}
 
     private final Sessions sessions;
     private final RaceRooms rooms;
@@ -44,7 +44,7 @@ class RaceApi {
     @PostMapping
     RaceRooms.Ticket create(@CookieValue(name=Sessions.COOKIE,required=false) String token,
                             @RequestBody Create body,HttpServletResponse response) {
-        return rooms.create(admit(token,response),Difficulty.parse(body.difficulty),body.capacity);
+        return rooms.create(admit(token,response),Difficulty.parse(body.difficulty),body.capacity,body.practice);
     }
 
     @PostMapping("/preview")

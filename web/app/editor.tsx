@@ -37,9 +37,11 @@ export function preloadEditor() {
 
 export type InputKind = keyof typeof starters;
 
-export function Editor({room, inputKind, language, locked, record, onReady, onChange}: {
-  room: string; inputKind: InputKind; language: Language; locked: boolean; record: boolean; onReady: () => void; onChange: (source:string, lang:Language, edits?:Operation[]) => void;
+export function Editor({room, shared, inputKind, language, locked, record, onReady, onChange}: {
+  room: string; shared?:string; inputKind: InputKind; language: Language; locked: boolean; record: boolean; onReady: () => void; onChange: (source:string, lang:Language, edits?:Operation[]) => void;
 }) {
+  const applying = useRef(false);
+  const collaborative = shared!==undefined;
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Monaco.IStandaloneCodeEditor | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -112,7 +114,7 @@ export function Editor({room, inputKind, language, locked, record, onReady, onCh
     if (!loaded || !instance.current || !window.CodeFightMonaco) return;
     const key = "draft:" + room + ":" + language;
     const model = window.CodeFightMonaco.editor.createModel(
-      sessionStorage.getItem(key) ?? starters[inputKind][language], languages[language][1]);
+      collaborative ? "" : sessionStorage.getItem(key) ?? starters[inputKind][language], languages[language][1]);
     instance.current.setModel(model);
     const host = container.current!;
     let composing = false;
@@ -122,8 +124,9 @@ export function Editor({room, inputKind, language, locked, record, onReady, onCh
       host.addEventListener("compositionstart",start,true);
       host.addEventListener("compositionend",end,true);
     }
-    onChange(model.getValue(),language);
+    if (!collaborative) onChange(model.getValue(),language);
     const sub = model.onDidChangeContent(event => {
+      if (applying.current) return;
       const kind = event.isUndoing ? "UNDO" : event.isRedoing ? "REDO" :
         composing ? "COMPOSE" : "EDIT";
       // Monaco offsets address the old UTF-16 model. Apply highest offsets first.
@@ -131,6 +134,7 @@ export function Editor({room, inputKind, language, locked, record, onReady, onCh
       onChange(model.getValue(),language,edits.map(change=>({
         kind,at:change.rangeOffset,remove:change.rangeLength,text:change.text,
       })));
+      if (collaborative) return;
       if (model.getValueLength() <= 65536) sessionStorage.setItem(key, model.getValue());
       else sessionStorage.removeItem(key);
     });
@@ -141,7 +145,14 @@ export function Editor({room, inputKind, language, locked, record, onReady, onCh
       sub.dispose();
       model.dispose();
     };
-  }, [loaded, room, inputKind, language, record, onReady, onChange]);
+  }, [loaded, room, inputKind, language, record, onReady, onChange, collaborative]);
+
+  useEffect(()=>{
+    const model=instance.current?.getModel();
+    if (!model || shared===undefined || model.getValue()===shared) return;
+    applying.current=true;
+    try { model.setValue(shared); } finally { applying.current=false; }
+  },[loaded,room,language,shared]);
 
   useEffect(() => {instance.current?.updateOptions({readOnly:locked});}, [locked, loaded]);
 

@@ -193,6 +193,11 @@ async function main(action) {
     if (route.status === 404 || (route.ok && !route.headers.get("Allow")?.includes("POST")))
       throw Error("The running API lacks Run code. Finish active games, then run stop.bat followed by start.bat.");
     if (!route.ok) throw Error("Could not verify the running API (HTTP " + route.status + "). See .local/api.log.");
+    const groups = await fetch("http://127.0.0.1:8080/api/groups", { signal: AbortSignal.timeout(5000) });
+    await groups.body?.cancel();
+    if (groups.status === 404)
+      throw Error("The running API predates practice and chat. Finish active games, then run stop.bat followed by start.bat.");
+    if (!groups.ok) throw Error("Could not verify practice support (HTTP " + groups.status + "). See .local/api.log.");
     return console.log("Code Fight is already running.");
   }
   if (result !== "absent") throw Error("Code Fight is already starting or stopping.");

@@ -34,13 +34,15 @@ class RoomTransport implements WebSocketConfigurer {
             """, Long.class);
 
     private final RoomSocket socket;
+    private final GroupSocket groups;
     private final String origin;
     private final StringRedisTemplate redis;
     private final ObjectMapper mapper;
 
-    RoomTransport(RoomSocket socket, @Value("${arena.origin}") String origin,
+    RoomTransport(RoomSocket socket,GroupSocket groups, @Value("${arena.origin}") String origin,
                   StringRedisTemplate redis, ObjectMapper mapper) {
         this.socket = socket;
+        this.groups = groups;
         this.origin = origin;
         this.redis = redis;
         this.mapper = mapper;
@@ -48,6 +50,7 @@ class RoomTransport implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        registry.addHandler(groups, "/api/group-ws/*").addInterceptors(groups).setAllowedOrigins(origin);
         registry.addHandler(socket, "/api/ws/*").addInterceptors(socket).setAllowedOrigins(origin);
     }
 
@@ -76,6 +79,10 @@ class RoomTransport implements WebSocketConfigurer {
                 log.warn("Invalid arena event");
             }
         }, new ChannelTopic(CHANNEL));
+        container.addMessageListener((message, pattern) -> {
+            try { groups.broadcast(java.util.UUID.fromString(new String(message.getBody(),StandardCharsets.UTF_8))); }
+            catch (IllegalArgumentException invalid) { log.warn("Invalid group change"); }
+        }, new ChannelTopic(GroupSocket.CHANNEL));
         return container;
     }
 }

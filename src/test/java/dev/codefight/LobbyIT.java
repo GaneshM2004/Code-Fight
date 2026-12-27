@@ -144,7 +144,7 @@ class LobbyIT {
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE code_run, race_invite, race_member, race_room, replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
+        db.execute("TRUNCATE practice_job, practice_edit, practice, code_run, race_invite, race_member, race_room, replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
@@ -763,6 +763,136 @@ class LobbyIT {
     }
 
     @Autowired RaceRooms races;
+    @Autowired Groups groups;
+
+    private RaceRooms.Ticket together(List<UUID> users) {
+        var ticket=races.create(users.getFirst(),Difficulty.EASY,4,true);
+        for (var user:users.subList(1,users.size())) races.join(user,ticket.fragment().substring(6));
+        for (var user:users) command(ticket.id(),user,RaceRooms.Action.consent,0);
+        command(ticket.id(),users.getFirst(),RaceRooms.Action.begin,0);
+        return ticket;
+    }
+
+    private Groups.Command change(Groups.Draft d,String text,UUID target) {
+        return new Groups.Command(d.session(),d.generation(),d.revision(),text,Judge.Language.python3,
+                target,null,null,null);
+    }
+
+    @Test
+    void practiceFencesOldWritersAndJudgesOnlyAcknowledgedRevisions() {
+        var users=guests(4);
+        var a=users.get(0);
+        var b=users.get(1);
+        var ticket=together(users.subList(0,3));
+        var room=ticket.id();
+        var d=groups.state(room,a).draft();
+        assertThat(d.source()).contains("int main");
+        assertThatThrownBy(()->groups.state(room,users.get(3))).isInstanceOf(LobbyFailure.class);
+        races.join(users.get(3),ticket.fragment().substring(6));
+        assertThat(groups.state(room,users.get(3)).draft()).isNull();
+        var write=change(d,"shared code",null);
+        assertThatThrownBy(()->groups.act(room,b,Groups.Action.edit,write)).isInstanceOf(LobbyFailure.class);
+        groups.act(room,a,Groups.Action.edit,write);
+        assertThatThrownBy(()->groups.act(room,a,Groups.Action.edit,write)).isInstanceOf(LobbyFailure.class);
+        var saved=groups.state(room,b).draft();
+        assertThat(saved.source()).isEqualTo("shared code");
+        groups.act(room,b,Groups.Action.ask,write);
+        groups.act(room,a,Groups.Action.give,change(saved,null,groups.state(room,b).me()));
+        assertThatThrownBy(()->groups.act(room,a,Groups.Action.edit,change(saved,"stale",null))).isInstanceOf(LobbyFailure.class);
+        var fresh=groups.state(room,b).draft();
+        jobs.heartbeat();
+        groups.act(room,b,Groups.Action.submit,change(fresh,null,null));
+        var task=workerApi.take(true);
+        assertThat(task.source()).isEqualTo("shared code".getBytes());
+        assertThat(task.input()).startsWith("10\n");
+        groups.act(room,b,Groups.Action.edit,change(fresh,"new draft",null));
+        assertThat(workerApi.report(true,new Judge.Report(task.id(),task.lease(),task.entry(),"",
+                new Judge.Result(Judge.Signal.OUTPUT,task.input().getBytes(),"",0,0)))).isTrue();
+        var after=groups.state(room,a).draft();
+        assertThat(after.result().revision()).isEqualTo(fresh.revision());
+        assertThat(after.result().output()).isEmpty();
+        assertThat(after.result().status()).isEqualTo("WA");
+        assertThat(after.source()).isEqualTo("new draft");
+        assertThat(db.queryForObject("SELECT count(*) FROM submission",Integer.class)).isZero();
+        db.update("UPDATE practice SET lease_until=now()-interval '1 second'");
+        assertThatThrownBy(()->groups.act(room,b,Groups.Action.edit,change(after,"late",null))).isInstanceOf(LobbyFailure.class);
+        groups.act(room,a,Groups.Action.claim,change(after,null,null));
+        groups.act(room,a,Groups.Action.vote,write);
+        groups.act(room,b,Groups.Action.vote,write);
+        assertThat(groups.state(room,a).draft().session()).isNotEqualTo(d.session());
+        assertThat(db.queryForObject("SELECT count(*) FROM practice_edit",Integer.class)).isZero();
+        db.update("UPDATE practice SET expires_at=now()-interval '1 minute'");
+        races.sweep();
+        assertThat(groups.state(room,b).draft()).isNull();
+    }
+
+    private Groups.Command message(String text) {
+        return new Groups.Command(null,0,0,null,null,null,UUID.randomUUID(),text,null);
+    }
+
+    @Test
+    void chatRespectsMembershipModerationRetryLimitsAndExpiry() {
+        var users=guests(3);
+        var room=together(users).id();
+        var host=users.getFirst();
+        var guest=users.get(1);
+        String key="group:{"+room+"}:chat";
+        redis.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>("""
+                redis.call('XADD',KEYS[1],'1-0','old','expired')
+                return 1
+                """,Long.class),List.of(key));
+        assertThat(groups.state(room,guest).messages()).isEmpty();
+        var html=message("<b>hello</b>");
+        groups.act(room,guest,Groups.Action.chat,html);
+        groups.act(room,guest,Groups.Action.chat,html);
+        var state=groups.state(room,guest);
+        assertThat(state.messages()).hasSize(1);
+        assertThat(state.messages().getFirst().text()).isEqualTo(html.text());
+        var line=new Groups.Command(null,0,0,null,null,null,null,null,state.messages().getFirst().id());
+        groups.act(room,users.getLast(),Groups.Action.report,line);
+        assertThat(groups.state(room,host).messages().getFirst().reported()).isTrue();
+        assertThatThrownBy(()->groups.act(room,guest,Groups.Action.remove,line)).isInstanceOf(LobbyFailure.class);
+        groups.act(room,host,Groups.Action.remove,line);
+        assertThat(groups.state(room,guest).messages()).isEmpty();
+        assertThatThrownBy(()->groups.act(room,guest,Groups.Action.chat,message("a".repeat(501)))).isInstanceOf(LobbyFailure.class);
+        for (int i=0;i<5;i++) groups.act(room,host,Groups.Action.chat,message("hello"));
+        assertThatThrownBy(()->groups.act(room,host,Groups.Action.chat,message("flood"))).isInstanceOf(LobbyFailure.class);
+        var target=change(state.draft(),null,state.me());
+        groups.act(room,host,Groups.Action.silence,target);
+        assertThatThrownBy(()->groups.act(room,guest,Groups.Action.chat,html)).isInstanceOf(LobbyFailure.class);
+        groups.act(room,host,Groups.Action.kick,target);
+        assertThatThrownBy(()->groups.state(room,guest)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->groups.act(room,guest,Groups.Action.chat,html)).isInstanceOf(LobbyFailure.class);
+        db.update("UPDATE guest SET expires_at=now()-interval '1 second' WHERE id=?",users.getLast());
+        assertThatThrownBy(()->groups.state(room,users.getLast())).isInstanceOf(LobbyFailure.class);
+        command(room,host,RaceRooms.Action.leave,0);
+        assertThat(redis.hasKey("group:{"+room+"}:chat")).isFalse();
+        assertThat(db.queryForObject("SELECT count(*) FROM practice",Integer.class)).isZero();
+    }
+
+    @Test
+    void liveRacesFreezeChatAndRequireFreshConsentToPractice() {
+        var users=guests(2);
+        var host=users.getFirst();
+        var ticket=races.create(host,Difficulty.EASY,4);
+        races.join(users.getLast(),ticket.fragment().substring(6));
+        var room=ticket.id();
+        groups.act(room,host,Groups.Action.chat,message("ready"));
+        var match=startRace(room,users,0);
+        assertThat(groups.state(room,host).locked()).isTrue();
+        assertThatThrownBy(()->groups.act(room,host,Groups.Action.chat,message("hint"))).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(()->command(room,host,RaceRooms.Action.practice,1)).isInstanceOf(LobbyFailure.class);
+        rounds.submit(match,host,request("c","private competitive code"));
+        rounds.leave(host,match);
+        rounds.leave(users.getLast(),match);
+        groups.act(room,host,Groups.Action.chat,message("well played"));
+        command(room,host,RaceRooms.Action.practice,1);
+        command(room,host,RaceRooms.Action.consent,1);
+        assertThatThrownBy(()->command(room,host,RaceRooms.Action.begin,1)).isInstanceOf(LobbyFailure.class);
+        command(room,users.getLast(),RaceRooms.Action.consent,1);
+        command(room,host,RaceRooms.Action.begin,1);
+        assertThat(groups.state(room,host).draft().source()).contains("int main").doesNotContain("private competitive code");
+    }
 
     private RaceRooms.Snapshot command(UUID room,UUID guest,RaceRooms.Action action,int round) {
         return races.update(room,guest,action,new RaceRooms.Command(round,"EASY"));

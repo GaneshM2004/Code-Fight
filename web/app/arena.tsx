@@ -10,7 +10,7 @@ import { ReplayButton } from "./replay";
 import "./arena.css";
 import { publicCases, TestConsole } from "./test-console";
 
-const verdicts: Record<string,string> = {
+export const verdicts: Record<string,string> = {
   ERROR:"Judge error", MLE:"Memory limit exceeded", RE:"Runtime error", OLE:"Output limit exceeded", RUNNING:"Judging…", CE:"Compilation error", AC:"Accepted", WA:"Wrong answer",
   TLE:"Time limit exceeded", CANCELED:"Canceled",
 };
@@ -46,7 +46,7 @@ function Score({name, side, player, total}: {name:string; side:"left"|"right"; p
   </div>;
 }
 
-function Examples({samples,explanation}:{samples:ReturnType<typeof publicCases>;explanation?:string}) {
+export function Examples({samples,explanation}:{samples:ReturnType<typeof publicCases>;explanation?:string}) {
   const notes=explanation?.split(" | ");
   if (!samples.length) return <p>Examples unavailable for this problem.</p>;
   return samples.map(({input,expected},i)=>{

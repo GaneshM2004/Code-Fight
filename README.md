@@ -1,8 +1,8 @@
 # Code Fight
 
-Code Fight is a real-time coding arena for 1v1 duels and private races of up to eight players built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Choose a temporary handle and a difficulty, then find an opponent, send a single-use duel link or invite friends to a group race. When the players' Monaco editors load, a three-second countdown starts the round.
+Code Fight is a real-time coding arena built with Java 21, Spring Boot, PostgreSQL, Redis and Next.js. Pick a temporary handle and a difficulty to play a 1v1 duel, invite up to eight players to a race or solve a problem together in a private practice room. Competitive rounds start with a three-second countdown once the editors load.
 
-**Local development only.** Use **Submit code** to compile and run C17, C++20, OpenJDK 21, CPython 3 or PyPy3 against the shared hidden batch. The first accepted submission by server order wins. Only the author can retrieve compiler diagnostics. See [judge operations](runner/README.md) for isolation, budgets, queue recovery and deployment limits.
+**Local development only.** Use **Submit code** to compile and run C17, C++20, OpenJDK 21, CPython 3 or PyPy3 against the shared hidden batch. The first accepted submission by server order wins. Competitive compiler diagnostics are private to the author. Practice teammates share code and diagnostics. See [judge operations](runner/README.md) for isolation, budgets, queue recovery and deployment limits.
 
 ## Milestones
 
@@ -18,6 +18,7 @@ Code Fight is a real-time coding arena for 1v1 duels and private races of up to 
 | [6 · Private group races](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6) | Invite 2–8 players, compare live standings and play a rematch in the same group. |
 | [6.1 · Run code](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1) | Test both public examples or try custom input privately before submitting. |
 | [6.1.1 · Run code startup check](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1.1) | Detect an outdated local API and explain how to restore test runs. |
+| [7 · Shared practice and chat](https://github.com/GaneshM2004/Code-Fight/tree/milestone-7) | Take turns coding in Monaco, chat, run examples, submit as a team and vote on the next question. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -56,7 +57,25 @@ Only you can see your test results. The clock keeps running. **Submit code** is 
 
 The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster changes on a PostgreSQL room row. Active members keep their room alive. After 30 seconds without a heartbeat, another active member can take over as host in join order. A handoff revokes the old link. Offline members without active seats are cleaned up after two minutes. Empty rooms close. Set `ARENA_RACES_ENABLED=false` to pause new race admissions while existing rooms finish. The default is enabled.
 
-**Upgrading from Milestone 5.x or 6** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies pending migrations automatically, including [V7 for races](src/main/resources/db/migration/V7__private_races.sql) and [V8 for private runs](src/main/resources/db/migration/V8__private_code_runs.sql). Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
+**Upgrading to Milestone 7** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies pending migrations automatically, including [V7 for races](src/main/resources/db/migration/V7__private_races.sql), [V8 for private runs](src/main/resources/db/migration/V8__private_code_runs.sql) and [V9 for practice](src/main/resources/db/migration/V9__group_practice.sql). Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
+
+## Practice together
+
+1. Choose **Practice**, pick a difficulty and set a limit of 2 to 6 players. Choose **Create practice** and send the 15-minute link to your teammates. For local testing, open the link in separate browser profiles. The host can replace or revoke the link from **Invite**.
+2. Everyone chooses **I agree to share**. Once everyone confirms and at least two players are online, the host chooses **Start practice**. A late arrival must also confirm sharing to see the draft. Practice has no competitive timer, ranking, replay or Clean Solve badge.
+3. The host edits first. Teammates see the code live and can **Request control**. The editor or host can **Give control**. The host can reclaim control immediately. A 15-second editing lease renews every five seconds. If it expires, another member can take over. Wait for **Synced** before leaving or reloading. Unacknowledged typing may be lost on disconnect. Each language keeps its own draft.
+4. **Run examples** shows the team's output for the two examples. **Submit as team** checks the ten hidden cases. Results show the exact saved revision and language, even if you keep typing. Only public runs return program output. The current editor can run code. All confirmed teammates see the results.
+5. **Next question** starts a fresh problem when a majority of online, confirmed teammates vote for it, with at least two online. Switching questions clears all drafts for the previous problem. The deciding voter edits first. **End practice** clears the drafts and returns everyone to the group for a new sharing check.
+
+A race host can **Switch to practice** between rounds if all members occupy seats 1 to 6. This retires the race link and keeps the group. Create a fresh link for new teammates. Every language starts from the catalog starter. Competitive drafts, diagnostics and replays stay private.
+
+### Room chat and data lifetime
+
+Chat is available during practice and in a race lobby before and after competition. The server pauses race chat from roster lock through final settlement. Duels have no chat. On narrow screens the practice **Chat** button opens a drawer with an unread count. The server assigns handles and seat numbers. Text is limited to 500 characters, five messages per guest and 20 messages per room per ten seconds. Report a message to flag it to the host. Under **Members & moderation**, mute a member locally, or as host silence a sender or remove a member. Removal revokes the invite link. Hosts can also delete messages.
+
+Redis keeps up to 100 recent messages for up to two hours. New arrivals can see the retained history. Practice stores up to five encrypted revisions per language in PostgreSQL. A question expires after two hours even if members stay online. The room worker clears expired work and closes rooms after inactive memberships expire. Closing the room clears shared work and chat. Avoid including secrets in code or messages.
+
+Practice and chat are enabled by default. Set `ARENA_PRACTICE_ENABLED=false` to pause collaboration. Group admission also requires `ARENA_RACES_ENABLED`. Configure these settings consistently on all API instances.
 
 ## Run locally
 
@@ -64,7 +83,7 @@ Use JDK 21, Maven 3.9+, Docker with Compose and Linux x86-64 containers using cg
 
 ### Windows shortcuts
 
-Double-click [start.bat](start.bat) in the project root. It selects JDK 21 for Code Fight, starts Docker Desktop if needed, checks the runner images, starts PostgreSQL, Redis, the API and judge, then opens [localhost:3000](http://localhost:3000) when the web app is ready. A second launch checks that the running API supports **Run code** before reopening the lobby. If the server is outdated, finish any live games, run `stop.bat`, then `start.bat`. Use an InPrivate or Incognito window for the other player.
+Double-click [start.bat](start.bat) in the project root. It selects JDK 21 for Code Fight, starts Docker Desktop if needed, checks the runner images, starts PostgreSQL, Redis, the API and judge, then opens [localhost:3000](http://localhost:3000) when the web app is ready. A second launch checks that the running API supports **Run code** and the group API before reopening the lobby. If the server is outdated, finish any live games, run `stop.bat`, then `start.bat`. Use an InPrivate or Incognito window for the other player.
 
 Double-click [stop.bat](stop.bat) to stop this launcher's services. It leaves Docker Desktop, existing database volumes and any Compose services that were already running in place. For manually launched servers, use Ctrl+C in their own terminals.
 
@@ -172,8 +191,12 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 |---|---|---|
 | POST | `/guests` | Send `{"handle":"byte_ninja"}`. Sets a 2-hour session or keeps the existing valid guest. |
 | GET | `/lobby` | Own state and current ticket, host invite ID or paired room. |
+| GET | `/groups` | Whether shared practice and chat are enabled. |
+| POST | `/races/{id}/practice`, `/consent`, `/begin` or `/finish` | Convert a race, confirm sharing, start a shared question or end practice. Send the group round and difficulty. |
+| WS | `/group-ws/{id}` | Receive member-specific snapshots including permitted chat and shared drafts. Send SYNC to recover after missed updates. |
+| POST | `/groups/{id}/{action}` | Use chat, report, remove, silence or kick for chat. For practice send the session ID, generation and revision with edit, renew, claim, ask, give, language, run, submit or vote. |
 | GET | `/races` | Whether new races and admissions are enabled. |
-| POST | `/races` | Send `{"capacity":4,"difficulty":"EASY"}`. Returns the group ID and invite fragment. |
+| POST | `/races` | Send `{"capacity":4,"difficulty":"EASY"}`. Add `"practice":true` for a practice group. Returns the group ID and invite fragment. |
 | POST | `/races/preview` or `/races/join` | Send `{"token":"..."}` to inspect the race settings or join the group. |
 | POST | `/races/{id}/sync` | Refresh presence and return the current roster, round number, own active seat and previous results between rounds. |
 | POST | `/races/{id}/ready`, `/unready` or `/start` | Send the current round and difficulty, for example `{"round":0,"difficulty":"EASY"}`. Only the host can start. |
@@ -214,7 +237,7 @@ Lobby states are IDLE, QUEUED, PAIRING, HOSTING, PAIRED and RACING. RACING retur
 
 ## Deployment boundaries
 
-The local profile uses a loopback-only API, local credentials and an HTTP-compatible cookie. For deployment omit the local profile and supply DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT and ARENA_ORIGIN (the exact HTTPS origin without a trailing slash). Set ARENA_CASE_KEY to a high-entropy secret of at least 32 characters, identical on all replicas. Avoid rotation during live rounds. Enable WebSocket upgrades on /api/ws/. Configure Redis credentials and TLS using Spring Data Redis properties. Use dedicated persistent Redis with no eviction. Restrict access to backing services.
+The local profile uses a loopback-only API, local credentials and an HTTP-compatible cookie. For deployment omit the local profile and supply DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT and ARENA_ORIGIN (the exact HTTPS origin without a trailing slash). Set ARENA_CASE_KEY to a high-entropy secret of at least 32 characters, identical on all replicas. Avoid rotation during live rounds. Enable WebSocket upgrades for both /api/ws/ and /api/group-ws/. Configure Redis credentials and TLS using Spring Data Redis properties. Use dedicated persistent Redis with no eviction. Restrict access to backing services.
 
 Route the application and `/api` through the same HTTPS origin. The Next.js rewrite assumes a co-located API on loopback. Configure an edge proxy for separate hosts. Enforce IP admission and request size limits at the edge. Allow up to 400,000 bytes of JSON on submission and replay routes and 2 KiB for other lobby writes. The API uses the direct peer address by default. A shared proxy must sanitize forwarding headers and configure trusted proxy handling before enabling public traffic, otherwise clients behind it share one IP quota. The default entry budget is 5 sessions per IP per 30 seconds. The loopback development profile allows 12 to fit a full local race and retries. Admissions are limited separately to 5 per guest per 30 seconds.
 

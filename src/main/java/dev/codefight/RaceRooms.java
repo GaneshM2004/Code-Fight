@@ -15,19 +15,21 @@ import static org.springframework.http.HttpStatus.*;
 @Transactional
 class RaceRooms {
     record Ticket(UUID id,String fragment) {}
-    record Preview(Difficulty difficulty,int capacity,int members,boolean playing) {}
-    record Member(int slot,String handle,boolean ready,boolean online,boolean host,boolean me) {}
+    record Preview(Difficulty difficulty,int capacity,int members,boolean playing,boolean practice) {}
+    record Member(int slot,String handle,boolean ready,boolean online,boolean host,boolean me,boolean shared) {}
     record Snapshot(UUID id,Difficulty difficulty,int capacity,int round,List<Member> members,
                     UUID match,Integer seat,boolean playing,Long linkExpiry,
-                    List<ArenaFrame.Player> results,String reason,String fragment) {}
-    enum Action { sync, ready, unready, start, rotate, revoke, leave, difficulty }
+                    List<ArenaFrame.Player> results,String reason,String fragment,boolean practice,boolean practicing,boolean collaboration) {}
+    enum Action { sync, ready, unready, start, rotate, revoke, leave, difficulty, practice, consent, begin, finish }
     record Command(Integer round,String difficulty) {}
-    private record Room(UUID id,UUID host,int capacity,Difficulty difficulty,int round) {}
+    private record Room(UUID id,UUID host,int capacity,Difficulty difficulty,int round,boolean practice) {}
     private final JdbcTemplate db;
     private final Lobby lobby;
     private final RoomViews views;
 
-    RaceRooms(JdbcTemplate db,Lobby lobby,RoomViews views) {
+    private final Groups groups;
+    RaceRooms(JdbcTemplate db,Lobby lobby,RoomViews views,Groups groups) {
+        this.groups=groups;
         this.db=db;
         this.lobby=lobby;
         this.views=views;
@@ -37,10 +39,15 @@ class RaceRooms {
     private LobbyFailure conflict(String message) { return new LobbyFailure(CONFLICT,message); }
 
     Ticket create(UUID guest,Difficulty tier,int capacity) {
+        return create(guest,tier,capacity,false);
+    }
+
+    Ticket create(UUID guest,Difficulty tier,int capacity,boolean practice) {
+        if (practice && (!groups.enabled() || capacity>6)) throw conflict("Practice supports up to six teammates");
         if (capacity<2 || capacity>8) throw new LobbyFailure(BAD_REQUEST,"Choose 2 to 8 players");
         lobby.requireAvailable(guest);
         var id=UUID.randomUUID();
-        db.update("INSERT INTO race_room(id,host,capacity,difficulty) VALUES (?,?,?,?)",id,guest,capacity,tier.name());
+        db.update("INSERT INTO race_room(id,host,capacity,difficulty,practice) VALUES (?,?,?,?,?)",id,guest,capacity,tier.name(),practice);
         db.update("INSERT INTO race_member(room_id,guest_id,slot) VALUES (?,?,1)",id,guest);
         return new Ticket(id,rotate(id));
     }
@@ -58,18 +65,18 @@ class RaceRooms {
     Preview preview(String token) {
         return db.query("""
                 SELECT r.difficulty,r.capacity,(SELECT count(*) FROM race_member WHERE room_id=r.id),
-                    EXISTS(SELECT FROM arena_match WHERE race_id=r.id AND ended_at IS NULL)
+                    EXISTS(SELECT FROM arena_match WHERE race_id=r.id AND ended_at IS NULL),r.practice
                 FROM race_invite i JOIN race_room r ON r.id=i.room_id
                 WHERE i.digest=? AND i.expires_at>clock_timestamp() AND r.closed_at IS NULL
                 """,(rs,i)->new Preview(Difficulty.valueOf(rs.getString(1)),rs.getInt(2),rs.getInt(3),
-                rs.getBoolean(4)),Tokens.digest(token)).stream().findFirst().orElseThrow(this::gone);
+                rs.getBoolean(4),rs.getBoolean(5)),Tokens.digest(token)).stream().findFirst().orElseThrow(this::gone);
     }
 
     private Room lock(UUID id) {
         return db.query("""
-                SELECT host,capacity,difficulty,round_no FROM race_room WHERE id=? AND closed_at IS NULL FOR UPDATE
+                SELECT host,capacity,difficulty,round_no,practice FROM race_room WHERE id=? AND closed_at IS NULL FOR UPDATE
                 """,(rs,i)->new Room(id,rs.getObject(1,UUID.class),rs.getInt(2),
-                Difficulty.valueOf(rs.getString(3)),rs.getInt(4)),id).stream().findFirst().orElseThrow(this::gone);
+                Difficulty.valueOf(rs.getString(3)),rs.getInt(4),rs.getBoolean(5)),id).stream().findFirst().orElseThrow(this::gone);
     }
 
     Ticket join(UUID guest,String token) {
@@ -80,6 +87,7 @@ class RaceRooms {
         if (db.queryForList("""
                 SELECT room_id FROM race_invite WHERE room_id=? AND digest=? AND expires_at>clock_timestamp()
                 """,UUID.class,id,digest).isEmpty()) throw gone();
+        if (room.practice && !groups.enabled()) throw gone();
         if (member(id,guest)) return new Ticket(id,null);
         lobby.requireAvailable(guest);
         Integer slot=db.queryForObject("""
@@ -88,6 +96,7 @@ class RaceRooms {
                 """,Integer.class,room.capacity,id);
         if (slot==null) throw conflict("Race room is full");
         db.update("INSERT INTO race_member(room_id,guest_id,slot) VALUES (?,?,?)",id,guest,slot);
+        groups.changed(id);
         return new Ticket(id,null);
     }
 
@@ -112,10 +121,12 @@ class RaceRooms {
         if (candidates.isEmpty()) {
             db.update("DELETE FROM race_invite WHERE room_id=?",id);
             db.update("DELETE FROM race_member WHERE room_id=?",id);
+            groups.clear(id);
             db.update("UPDATE race_room SET host=NULL,closed_at=now() WHERE id=?",id);
             return null;
         }
         if (candidates.getFirst().equals(room.host)) return room;
+        groups.changed(id);
         db.update("UPDATE race_room SET host=? WHERE id=?",candidates.getFirst(),id);
         db.update("DELETE FROM race_invite WHERE room_id=?",id);
         return lock(id);
@@ -129,6 +140,7 @@ class RaceRooms {
                 ORDER BY id LIMIT 64 FOR UPDATE SKIP LOCKED
                 """,UUID.class);
         for (var id:rooms) maintain(lock(id));
+        groups.sweep();
     }
 
     Snapshot update(UUID id,UUID guest,Action action,Command command) {
@@ -137,6 +149,7 @@ class RaceRooms {
         room=maintain(room);
         if (room==null || db.update("UPDATE race_member SET seen_at=clock_timestamp() WHERE room_id=? AND guest_id=?",
                 id,guest)==0) throw gone();
+        if (action!=Action.sync) groups.changed(id);
         if (action==Action.leave) {
             // A solver can leave the group without giving up a recorded place.
             db.update("""
@@ -152,21 +165,38 @@ class RaceRooms {
             return null;
         }
         boolean host=room.host.equals(guest);
-        if (!host && action!=Action.sync && action!=Action.ready && action!=Action.unready)
+        if (!host && action!=Action.sync && action!=Action.ready && action!=Action.unready && action!=Action.consent)
             throw new LobbyFailure(FORBIDDEN,"Only the host can do that");
         String fragment=null;
+        if (room.practice && !groups.enabled() && action!=Action.sync)
+            throw conflict("Practice is paused");
         if (action==Action.rotate) fragment=rotate(id);
         else if (action==Action.revoke) db.update("DELETE FROM race_invite WHERE room_id=?",id);
         else if (action!=Action.sync) {
             if (!Objects.equals(command.round,room.round) || !db.queryForList(
                     "SELECT id FROM arena_match WHERE race_id=? AND ended_at IS NULL",UUID.class,id).isEmpty())
                 throw conflict("Round has changed. Refresh the roster.");
-            if (action==Action.difficulty) {
+            if (action==Action.practice) {
+                if (!groups.enabled() || room.practice) throw conflict("Practice unavailable");
+                if (db.queryForObject("SELECT max(slot) FROM race_member WHERE room_id=?",Integer.class,id)>6)
+                    throw conflict("Practice needs seats 1 to 6. Create a new practice group.");
+                db.update("UPDATE race_room SET practice=true,capacity=least(capacity,6) WHERE id=?",id);
+                db.update("UPDATE race_member SET ready=false,shared=false WHERE room_id=?",id);
+                db.update("DELETE FROM race_invite WHERE room_id=?",id);
+                room=lock(id);
+            } else if (action==Action.consent && room.practice && groups.enabled()) {
+                db.update("UPDATE race_member SET shared=true WHERE guest_id=?",guest);
+            } else if (action==Action.begin && room.practice && groups.enabled()) {
+                groups.begin(id,room.difficulty);
+            } else if (action==Action.finish && room.practice) {
+                groups.finish(id);
+            } else if (action==Action.difficulty && !groups.started(id)) {
                 var tier=Difficulty.parse(command.difficulty);
                 db.update("UPDATE race_room SET difficulty=? WHERE id=?",tier.name(),id);
                 db.update("UPDATE race_member SET ready=false WHERE room_id=?",id);
                 room=lock(id);
             } else {
+                if (room.practice) throw conflict("This is a practice group");
                 if (!room.difficulty.name().equals(command.difficulty)) throw conflict("Difficulty changed");
                 if (action==Action.start) {
                     start(room);
@@ -197,10 +227,10 @@ class RaceRooms {
 
     private Snapshot snapshot(Room room,UUID guest,String fragment) {
         var members=db.query("""
-                SELECT slot,handle,ready,seen_at>=now()-interval '30 seconds',guest_id
+                SELECT slot,handle,ready,seen_at>=now()-interval '30 seconds',guest_id,shared
                 FROM race_member JOIN guest ON guest.id=guest_id WHERE room_id=? ORDER BY slot
                 """,(rs,i)->new Member(rs.getInt(1),rs.getString(2),rs.getBoolean(3),rs.getBoolean(4),
-                room.host.equals(rs.getObject(5)),guest.equals(rs.getObject(5))),room.id);
+                room.host.equals(rs.getObject(5)),guest.equals(rs.getObject(5)),rs.getBoolean(6)),room.id);
         Long expiry=db.queryForObject("""
                 SELECT extract(epoch FROM max(expires_at))*1000 FROM race_invite
                 WHERE room_id=? AND expires_at>clock_timestamp()
@@ -217,6 +247,6 @@ class RaceRooms {
         return new Snapshot(room.id,room.difficulty,room.capacity,room.round,members,
                 last==null ? null : last.id,playing ? last.seat : null,playing,expiry,
                 last!=null && !playing ? views.read(last.id).players() : List.of(),
-                last==null ? null : last.reason,fragment);
+                last==null ? null : last.reason,fragment,room.practice,room.practice && groups.started(room.id),groups.enabled());
     }
 }

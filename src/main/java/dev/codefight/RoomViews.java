@@ -24,6 +24,13 @@ class RoomViews {
         return time == null ? null : time.getTime();
     }
 
+    static ArenaFrame.Problem problem(ResultSet rs) throws SQLException {
+        return rs.getString("title") == null ? null : new ArenaFrame.Problem(
+                rs.getString("difficulty"), rs.getString("title"), rs.getString("statement"), rs.getString("constraints_text"),
+                rs.getString("sample_input"), rs.getString("sample_output"), ProblemBank.Input.valueOf(rs.getString("input_kind")),
+                rs.getString("explanation"));
+    }
+
     // A single MVCC snapshot prevents blending scores from different revisions.
     ArenaFrame read(UUID id) {
         return db.query("""
@@ -45,10 +52,7 @@ class RoomViews {
                 ORDER BY s.seat_no
                 """, rs -> {
             if (!rs.next()) throw new LobbyFailure(org.springframework.http.HttpStatus.NOT_FOUND, "Room not found");
-            var problem = rs.getString("title") == null ? null : new ArenaFrame.Problem(
-                    rs.getString("difficulty"), rs.getString("title"), rs.getString("statement"), rs.getString("constraints_text"),
-                    rs.getString("sample_input"), rs.getString("sample_output"), ProblemBank.Input.valueOf(rs.getString("input_kind")),
-                    rs.getString("explanation"));
+            var problem = problem(rs);
             var players = new ArrayList<ArenaFrame.Player>(2);
             var frame = new ArenaFrame(id, rs.getLong("revision"), rs.getString("phase"),
                     millis(rs, "server_time"), millis(rs, "starts_at"), millis(rs, "deadline"),

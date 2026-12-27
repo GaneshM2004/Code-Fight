@@ -331,3 +331,79 @@ test("three friends race, reconnect, solve, withdraw and start a rematch",async 
     await third.close();
   }
 });
+
+test("three teammates share one editor, chat, hand off, judge and vote",async ({page,browser})=>{
+  test.setTimeout(100000);
+  const second=await browser.newPage();
+  const phone=await browser.newPage({viewport:{width:390,height:844}});
+  const guests=[page,second,phone];
+  const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
+  const code=(p:Page)=>p.evaluate(()=>window.CodeFightMonaco?.editor.getModels()[0]?.getValue());
+  try {
+    for (const p of guests) p.setDefaultTimeout(12000);
+    await enter(page,"atlas");
+    await button(page,"Practice").click();
+    await button(page,"Easy").click();
+    await button(page,"Create practice").click();
+    const link=await page.getByLabel("Practice link").inputValue();
+    await button(page,"I agree to share").click();
+    await expect(button(page,"Start practice")).toBeDisabled();
+    for (const [p,name] of [[second,"delta"],[phone,"echo"]] as const) {
+      await enter(p,name,link);
+      await button(p,"Join practice").click();
+      await button(p,"I agree to share").click();
+    }
+    await button(page,"Start practice").click();
+    for (const p of guests) await expect.poll(()=>code(p),{timeout:15000}).toContain("int main");
+    await expect(second.getByLabel("Language")).toBeDisabled();
+    await expect(page.locator(".clock")).toHaveCount(0);
+    await page.getByRole("textbox",{name:"Message"}).fill("<b>try a loop</b>");
+    await button(page,"Send message").click();
+    await expect(second.locator(".chat-line span")).toHaveText("<b>try a loop</b>");
+    await expect(second.locator(".chat-line span b")).toHaveCount(0);
+    await expect(phone.locator(".drawer-toggle b")).toHaveText("1");
+    await phone.locator(".drawer-toggle").click();
+    await expect(phone.locator(".chat-line")).toContainText("atlas");
+    await button(phone,"Close chat").click();
+    expect(await phone.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await replaceCode(page,"// shared cpp");
+    await expect.poll(()=>code(second)).toBe("// shared cpp");
+    await button(second,"Request control").click();
+    await expect(page.locator(".team-bar")).toContainText("Requested");
+    await button(page,"Give control to delta").click();
+    await expect(second.getByLabel("Language")).toBeEnabled();
+    await second.getByLabel("Language").selectOption("python3");
+    await expect.poll(()=>code(phone)).toContain("def solve");
+    const solution=(await code(second))!.replace("return 0","return "+await easyAnswer(second));
+    await replaceCode(second,solution);
+    await expect.poll(()=>code(page)).toBe(solution);
+    await button(second,"Run examples").click();
+    await expect(phone.locator(".team-result")).toContainText("Program output",{timeout:15000});
+    await button(second,"Submit as team").click();
+    await expect(page.locator(".team-result")).toContainText("Accepted · 10/10",{timeout:15000});
+    await second.context().setOffline(true);
+    await button(page,"Take control").click();
+    await expect(page.getByLabel("Language")).toBeEnabled();
+    await page.getByLabel("Language").selectOption("cpp20");
+    await expect.poll(()=>code(page)).toBe("// shared cpp");
+    await second.context().setOffline(false);
+    await second.reload();
+    await expect.poll(()=>code(second),{timeout:12000}).toBe("// shared cpp");
+    await expect(second.getByLabel("Language")).toBeDisabled();
+    await expect(second.locator(".team-result")).toContainText("Earlier draft");
+    const title=await page.locator(".statement h1").innerText();
+    await page.locator(".next-vote").click();
+    await second.locator(".next-vote").click();
+    await expect(phone.locator(".statement h1")).not.toHaveText(title);
+    await expect.poll(()=>code(page)).toContain("int main");
+    await button(page,"End practice").click();
+    await button(page,"Confirm").click();
+    for (const p of guests) {
+      await expect(button(p,"I agree to share")).toBeVisible();
+      await button(p,"Leave group").click();
+    }
+  } finally {
+    await second.close();
+    await phone.close();
+  }
+});
