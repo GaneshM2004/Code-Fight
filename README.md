@@ -16,6 +16,7 @@ Code Fight is a real-time coding arena for 1v1 duels and private races of up to 
 | [5.1 · Duel refinements](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.1) | Play timed rounds by difficulty, read worked examples, and use starters tailored to each problem. |
 | [5.2 · Individual examples](https://github.com/GaneshM2004/Code-Fight/tree/milestone-5.2) | See the input, one expected output and the explanation together for each example. |
 | [6 · Private group races](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6) | Invite 2–8 players, compare live standings and play a rematch in the same group. |
+| [6.1 · Run code](https://github.com/GaneshM2004/Code-Fight/tree/milestone-6.1) | Test both public examples or try custom input privately before submitting. |
 
 The first two snapshots were reconstructed when the project moved to GitHub and checked against the archived backend builds. Each tag includes its own setup instructions. Use a fresh development database when trying an older version. The [architecture draft](BLUEPRINT.md) also covers planned work.
 
@@ -36,6 +37,14 @@ The first two snapshots were reconstructed when the project moved to GitHub and 
 
 The existing POST endpoints accept optional JSON. Send `{"difficulty":"MEDIUM"}` to `/api/queue`, or `{"difficulty":"HARD","minutes":30}` to `/api/invites`. Omitted settings default to `ANY` and an automatic clock. POST the invite token in the body of `/api/invites/preview` to check settings without consuming it. Keep the token out of query strings and logs.
 
+## Run code before submitting
+
+During a live duel or group race, use **Run code** to try both examples in the Docker sandbox. **Public tests (2)** shows each input, expected answer, actual output and pass or fail result. Each starter calls `solve` once per case. If the program prints extra lines, the panel shows its full output up to the display limit so you can find stray debug prints.
+
+Choose **Custom input** to try one case. Enter an array such as `[4, -2, 7, 1]` or a lowercase word such as `banana`, plus an integer `k` if shown. Code Fight supplies the case count and length. Follow the problem constraints. Custom runs display your program's output without assigning a verdict for correctness.
+
+Only you can see your test results. The clock keeps running. **Submit code** is the only action that checks the ten hidden tests and changes standings. A test run never awards a Clean Solve badge.
+
 ## Private group races
 
 1. Choose **Group race**, enter a handle, select the difficulty and choose a limit of 2 to 8 players. **Create race** makes you the host. A race uses the difficulty clock, including when Any picks the problem.
@@ -46,7 +55,7 @@ The existing POST endpoints accept optional JSON. Send `{"difficulty":"MEDIUM"}`
 
 The [room service](src/main/java/dev/codefight/RaceRooms.java) serializes roster changes on a PostgreSQL room row. Active members keep their room alive. After 30 seconds without a heartbeat, another active member can take over as host in join order. A handoff revokes the old link. Offline members without active seats are cleaned up after two minutes. Empty rooms close. Set `ARENA_RACES_ENABLED=false` to pause new race admissions while existing rooms finish. The default is enabled.
 
-**Upgrading from Milestone 5.x** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies the [V7 migration](src/main/resources/db/migration/V7__private_races.sql) automatically. Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
+**Upgrading from Milestone 5.x or 6** requires restarting the API, judge and UI together. Finish active rounds and stop older matchmaking workers before the upgrade. On Windows use `stop.bat` followed by `start.bat`. Flyway applies pending migrations automatically, including [V7 for races](src/main/resources/db/migration/V7__private_races.sql) and [V8 for private runs](src/main/resources/db/migration/V8__private_code_runs.sql). Previous revisions, existing deadlines and private timers are retained. Guest sessions last two hours. If fewer than 75 minutes remain, entering a queue, queue heartbeats or joining or creating a private room renews the cookie and session for two hours.
 
 ## Run locally
 
@@ -176,6 +185,8 @@ All paths below are under `/api`. Writes require an exact allowed Origin, the he
 | POST | `/invites/redeem` | Send `{"token":"..."}` after extracting the fragment in the browser. |
 | POST | `/matches/{id}/leave` | Cancel a duel before the start, forfeit a live duel or withdraw a race seat. |
 | GET (upgrade) | `/ws/{id}` | Authenticated WebSocket. Send plain text READY after editor initialization and SYNC to refresh. |
+| POST | `/matches/{id}/runs` | Send language and source for the two public examples. Add `"custom":{"values":"4 -2 7 1","k":2}` for one case. Omit k for one-argument problems. Returns a private run ID. |
+| GET | `/matches/{id}/runs/{run}` | Poll for status, output and truncation flag. Only the author can read the result within 60 seconds of admission. |
 | POST | `/matches/{id}/submissions` | Send a UUID requestId, language (c, cpp20, java21, python3, pypy3) and UTF-8 source up to 64 KiB. |
 | GET | `/matches/{id}/submissions/{ordinal}` | Author-only compiler feedback, total CPU microseconds and peak phase memory in bytes. |
 | POST | `/matches/{id}/replay` | Send a 1-based first sequence and up to 32 events. Returns the last contiguous sequence in `through`. The submission accepts an optional `replaySeq`. |

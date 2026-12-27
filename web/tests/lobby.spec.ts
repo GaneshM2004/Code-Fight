@@ -31,7 +31,7 @@ async function enter(page: Page, name: string, url = "/") {
 }
 
 test("a small starter edit earns a private Clean Solve badge", async ({page,browser}) => {
-  test.setTimeout(45000);
+  test.setTimeout(75000);
   const rival=await browser.newPage();
   await enter(page,"lynx");
   await page.getByRole("checkbox",{name:/Save my private replay/}).check();
@@ -43,12 +43,23 @@ test("a small starter edit earns a private Clean Solve badge", async ({page,brow
   await expect(submit).toBeEnabled({timeout:18000});
   await page.getByLabel("Language").selectOption("python3");
   await expect(page.locator(".view-lines").first()).toContainText("def solve");
+  const run=page.getByRole("button",{name:"Run code"});
+  await run.click();
+  await expect(page.locator(".run-summary")).toContainText(/^[01] \/ 2 public tests passed/,{timeout:15000});
+  await expect(page.locator(".public-case")).toHaveCount(2);
+  await expect(page.locator(".public-case div:nth-child(3) pre")).toHaveText(["0","0"]);
+  await expect(rival.locator(".right .score-text")).toContainText("0/10");
   const code=await easyAnswer(page);
   await page.evaluate(solution=>{
     const m=window.CodeFightMonaco!.editor.getModels()[0];
     m.pushEditOperations([], [{range:{startLineNumber:3,startColumn:12,endLineNumber:3,endColumn:13},
       text:solution}],()=>null);
   },code);
+  await expect(page.getByText("Code changed since this run.")).toBeVisible();
+  await run.click();
+  await expect(page.locator(".run-summary")).toHaveText("2 / 2 public tests passed",{timeout:15000});
+  await expect(page.locator(".public-case strong")).toHaveText(["Passed","Passed"]);
+  await expect(page.locator(".left .score-text")).toContainText("0/10");
   await submit.click();
   await expect(page.getByText("You win!")).toBeVisible({timeout:12000});
   await page.getByRole("button",{name:"My replay"}).click();
@@ -260,6 +271,29 @@ test("three friends race, reconnect, solve, withdraw and start a rematch",async 
       await expect(guest.locator(".statement h1")).toHaveText(await page.locator(".statement h1").innerText());
     }
 
+    await third.getByLabel("Language").selectOption("python3");
+    await expect(third.locator(".view-lines").first()).toContainText("def solve");
+    await replaceCode(third,"input()\nprint(input().split()[0], input())");
+    await third.getByRole("button",{name:"Custom input"}).click();
+    const input=third.locator(".custom-fields textarea");
+    const value=(await input.getAttribute("placeholder"))==="banana" ? "abc" : "4, -2, 10";
+    await input.fill(value);
+    const parameter=third.locator(".custom-fields input");
+    if (await parameter.count()) await parameter.fill("2");
+    await third.getByRole("button",{name:"Run code"}).click();
+    await expect(third.locator(".test-panel pre")).toHaveText("3 "+value.replaceAll(",",""),{timeout:15000});
+    expect(await third.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await expect(page.locator(".race-board")).not.toContainText("Solved");
+    expect(await third.locator(".solution-pane").evaluate(pane=>{
+      const controls=pane.querySelector(".controls")!.getBoundingClientRect();
+      return controls.bottom<=pane.getBoundingClientRect().bottom;
+    })).toBe(true);
+    await third.getByRole("button",{name:"Close test cases"}).click();
+    await replaceCode(third,"print('debug')\nprint(1)\nprint(2)");
+    await third.getByRole("button",{name:"Run code"}).click();
+    await expect(third.locator(".run-summary")).toContainText("Unexpected output",{timeout:15000});
+    await expect(third.locator(".test-panel pre").last()).toHaveText("debug\n1\n2");
+    await third.getByRole("button",{name:"Close test cases"}).click();
     const title=await page.locator(".statement h1").innerText();
     await page.getByLabel("Language").selectOption("python3");
     await expect(page.locator(".view-lines").first()).toContainText("def solve");

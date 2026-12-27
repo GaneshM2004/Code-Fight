@@ -52,7 +52,8 @@ class ApiGuard extends OncePerRequestFilter {
             res.sendError(403);
             return;
         }
-        int max = (req.getRequestURI().endsWith("/submissions") || req.getRequestURI().endsWith("/replay")) ? 400000 : 2048;
+        int max = (req.getRequestURI().endsWith("/submissions") || req.getRequestURI().endsWith("/runs")
+                || req.getRequestURI().endsWith("/replay")) ? 400000 : 2048;
         if (req.getContentLengthLong() > max || req.getHeader("Transfer-Encoding") != null) {
             res.sendError(413);
             return;

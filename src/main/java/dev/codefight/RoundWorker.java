@@ -23,7 +23,10 @@ class RoundWorker {
     }
 
     @Scheduled(fixedDelay=5000)
-    void cleanRooms() { races.sweep(); }
+    void cleanRooms() {
+        races.sweep();
+        db.update("DELETE FROM code_run WHERE expires_at<=now()");
+    }
 
     // Timers live in PostgreSQL so another replica can take over after a crash.
     @Scheduled(fixedDelay = 75)

@@ -57,3 +57,9 @@ Docker Desktop, Linux x86-64, December 20, 2026. Five sequential warm trials per
 | pypy3 | 183 ms | 203 ms | 222 ms | 26.8 MiB |
 
 The 1.5-second end-to-end p95 objective remains unverified. One C++ sample exceeded that threshold in the worker alone. Queue wait, depleted standby capacity, larger programs and intentional timeouts need separate load tests.
+
+## Private test runs
+
+When no scored delivery is available, the worker can claim a [private run](../src/main/java/dev/codefight/CodeRuns.java) directly from PostgreSQL. These short-lived jobs use the same sandbox limits and a separate single-use lease. They never load a hidden manifest or publish progress. Public runs use the selected revision's sample input. Custom runs accept one array or lowercase word with up to 6,000 elements and the problem's optional k argument. The browser compares public outputs with the visible examples.
+
+The API allows five starts per guest per 30 seconds and one pending run per guest. It checks for a backlog of 32 runs before admission. The encrypted source and input are cleared on completion. The API returns up to 16 KiB of output or a compiler diagnostic to the author. Results expire 60 seconds after admission and the round worker sweeps expired rows every five seconds. If a worker dies, the run expires and the player can try again. Scored submissions have their own queue and rate limit.

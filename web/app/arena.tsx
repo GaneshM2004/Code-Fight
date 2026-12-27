@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Play, Swords, Trophy } from "lucide-react";
+import { Braces, Clock3, CodeXml, Flag, ShieldCheck, LogOut, Swords, Trophy } from "lucide-react";
 import { Editor, languages, type Language } from "./editor";
 import { Fighter } from "./scenery";
 import { useRoom, type Room, type Player } from "./use-room";
 import { Recorder, type Operation } from "./recorder";
 import { ReplayButton } from "./replay";
 import "./arena.css";
+import { publicCases, TestConsole } from "./test-console";
 
 const verdicts: Record<string,string> = {
   ERROR:"Judge error", MLE:"Memory limit exceeded", RE:"Runtime error", OLE:"Output limit exceeded", RUNNING:"Judging…", CE:"Compilation error", AC:"Accepted", WA:"Wrong answer",
@@ -45,25 +46,15 @@ function Score({name, side, player, total}: {name:string; side:"left"|"right"; p
   </div>;
 }
 
-// The judge batches cases. Show the arguments and return value for one solve call at a time.
-function Examples({input,output,explanation,isText,hasK}:{
-  input:string; output:string; explanation?:string; isText:boolean; hasK:boolean;
-}) {
-  const [count,...lines] = input.trim().split(/\r?\n/);
-  const results = output.trim().split(/\r?\n/);
-  const notes = explanation?.split(" | ");
-  if (Number(count)!==results.length || lines.length!==2*results.length)
-    return <p>Examples unavailable for this problem.</p>;
-
-  return results.map((result,i)=>{
-    const [,k] = lines[2*i].trim().split(/\s+/);
-    const values = lines[2*i+1].trim();
-    const argument = isText ? 's = "' + values + '"' : "a = [" + values.split(/\s+/).join(", ") + "]";
+function Examples({samples,explanation}:{samples:ReturnType<typeof publicCases>;explanation?:string}) {
+  const notes=explanation?.split(" | ");
+  if (!samples.length) return <p>Examples unavailable for this problem.</p>;
+  return samples.map(({input,expected},i)=>{
     return <article key={i} className="example" aria-label={"Example "+(i+1)}>
       <h3>Example {i+1}</h3>
       <dl>
-        <dt>Input</dt><dd>{argument}{hasK && ", k = "+k}</dd>
-        <dt>Output</dt><dd>{result.trim()}</dd>
+        <dt>Input</dt><dd>{input}</dd>
+        <dt>Output</dt><dd>{expected}</dd>
       </dl>
       {notes?.[i] && <p className="worked">{notes[i]}</p>}
     </article>;
@@ -84,12 +75,14 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
   const {frame,now,connected,onReady} = useRoom(room.id);
   const [language, setLanguage] = useState<Language>("cpp20");
   const code = useRef("");
+  const [revision,setRevision] = useState(0);
   const recorder = useRef<Recorder | null>(null);
   const model = useRef<Language>("cpp20");
   const [initialized,setInitialized] = useState(false);
   const [lost,setLost] = useState(false);
   const [saved,setSaved] = useState(false);
   const onChange = useCallback((source:string, lang:Language, edits?:Operation[]) => {
+    if (source!==code.current) setRevision(r=>r+1);
     code.current = source;
     model.current = lang;
     if (!edits) {
@@ -116,6 +109,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
   const inputKind = problem?.inputKind ?? "ARRAY_K";
   const isText = inputKind.startsWith("STRING");
   const hasK = inputKind.endsWith("_K");
+  const samples=problem ? publicCases(problem.input,problem.output,isText,hasK) : [];
   const prefix = "matches/" + room.id;
   const headline = phase === "VOID" ? "Round canceled" : !frame?.winner ? race ? "No winner" : "Draw" :
     frame.winner === room.seat ? "You win!" : race ? winner?.handle+" wins!" : "Rival wins";
@@ -229,8 +223,7 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             <h1>{problem.title}</h1>
             <p>{problem.statement}</p>
             <p className="solve-hint">Return one answer from <code>solve</code>. The starter calls it once per test case.</p>
-            <Examples input={problem.input} output={problem.output} explanation={problem.explanation}
-              isText={isText} hasK={hasK}/>
+            <Examples samples={samples} explanation={problem.explanation}/>
             <h3>Input format</h3>
             <p>The first line gives the number of test cases <code>T</code>. Each case starts with <code>n</code>
               {hasK && <> and <code>k</code></>}. The next line contains {isText ?
@@ -259,12 +252,13 @@ export function Arena({record, room, handle, exit, post, submit}:Props) {
             {record && <div className="capture">{lost ? "Replay incomplete. Your result is unaffected." :
               ended ? "Private replay" : "Private replay enabled"}</div>}
             {diagnostic && <pre className="diagnostic">{diagnostic}</pre>}
-            <div className="controls">
-              <div className="judge-hint"><ShieldCheck size={17}/><strong>10 hidden tests</strong></div>
-              <button className="submit-code" disabled={!live || done || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={judge}>
-                <Play size={15} fill="currentColor"/>{done ? "Finished" : player?.status==="RUNNING" ? "Judging…" : "Submit code"}
+            <TestConsole prefix={prefix} language={language} samples={samples} isText={isText} hasK={hasK}
+              verdicts={verdicts} revision={revision} source={()=>model.current===language ? code.current : ""}
+              disabled={!live || !!done || !seconds || !connected || !initialized}>
+              <button className="submit-code" title="Submit against 10 hidden tests" disabled={!live || done || !seconds || !connected || sending || player?.status==="RUNNING"} onClick={judge}>
+                <ShieldCheck size={16}/>{done ? "Finished" : player?.status==="RUNNING" ? "Judging…" : "Submit code"}
               </button>
-            </div>
+            </TestConsole>
             {error && <p role="alert">{error}</p>}
           </div>
         </section>

@@ -40,7 +40,9 @@
 .race-board [role=listitem]>div { min-width:0 }
 .race-board small { display:block; font:11px var(--mono); color:#a8acc0; margin:3px 0 0 }
 .race-board .progress { text-align:right; font:12px var(--mono); color:#efeaff }
-.race-arena .workspace { height:calc(100svh - 255px) }
+@media(min-width:721px) {
+  .race-arena .workspace { height:calc(100svh - 255px) }
+}
 @media(max-width:1150px) {
   .race-strip .race-board { grid-template-columns:repeat(3,minmax(0,1fr)) }
 }

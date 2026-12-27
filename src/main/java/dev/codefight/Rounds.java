@@ -320,6 +320,10 @@ class Rounds {
                 UPDATE submission SET status='CANCELED',source_enc=NULL,lease=NULL,lease_until=NULL,
                     finished_at=clock_timestamp() WHERE match_id=? AND seat_no=? AND status='RUNNING'
                 """,id,number);
+        db.update("""
+                DELETE FROM code_run WHERE match_id=? AND status='RUNNING'
+                AND guest_id=(SELECT guest_id FROM seat WHERE match_id=? AND seat_no=?)
+                """, id,id,number);
         if (room.phase.equals("LIVE")) settle(id,room,clock(),true);
         else if (remaining(id)<2) end(id,null,"LEFT",true);
         else if (room.phase.equals("PREPARING")) prepare(id,room);
@@ -344,6 +348,7 @@ class Rounds {
         db.update("""
                 UPDATE arena_match SET phase=?,ended_at=clock_timestamp(),winner=?,reason=?,wake_at=NULL WHERE id=?
                 """, cancel ? "VOID" : "FINISHED", winner, reason, id);
+        db.update("DELETE FROM code_run WHERE match_id=? AND status='RUNNING'",id);
         db.update("DELETE FROM judge_outbox WHERE job_id IN (SELECT id FROM submission WHERE match_id=?)",id);
         db.update("""
                 UPDATE submission SET status=?,source_enc=NULL,lease=NULL,lease_until=NULL,finished_at=clock_timestamp()

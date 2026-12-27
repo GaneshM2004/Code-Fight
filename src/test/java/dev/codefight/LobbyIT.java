@@ -60,11 +60,91 @@ class LobbyIT {
     @Autowired Rounds rounds;
     @Autowired JudgeQueue jobs;
     @Autowired ProblemBank bank;
+    @Autowired CodeRuns runs;
+    @Autowired WorkerApi workerApi;
+
+    @Test
+    void privateRunsNeverChangePublicProgressOrRevealHiddenCases() {
+        var users = guests(3);
+        UUID match = live(users);
+        var frame = views.read(match);
+        var author = users.getFirst();
+        var request = new CodeRuns.Request(Judge.Language.python3,"print(987654321)",null);
+        assertThatThrownBy(() -> runs.start(match,users.getLast(),request)).isInstanceOf(LobbyFailure.class);
+        UUID job = runs.start(match,author,request).id();
+        assertThatThrownBy(() -> runs.start(match,author,request)).isInstanceOf(LobbyFailure.class);
+        assertThat(runs.read(match,author,job).status()).isEqualTo("RUNNING");
+        assertThatThrownBy(() -> runs.read(match,users.get(1),job)).isInstanceOf(LobbyFailure.class);
+        var task = workerApi.take(true);
+        assertThat(task.id()).isEqualTo(job);
+        assertThat(task.input()).isEqualTo(frame.problem().input().strip()+"\n").startsWith("2\n");
+        assertThat(task.source()).isEqualTo(request.source().getBytes());
+        assertThat(workerApi.take(true)).isNull();
+        var result = new Judge.Result(Judge.Signal.OUTPUT,"987654321\n".getBytes(),"",0,0);
+        assertThat(workerApi.report(true,new Judge.Report(job,UUID.randomUUID(),"run","",result))).isFalse();
+        var report = new Judge.Report(job,task.lease(),task.entry(),"",result);
+        assertThat(workerApi.report(true,report)).isTrue();
+        assertThat(workerApi.report(true,report)).isFalse();
+        assertThat(runs.read(match,author,job).output()).isEqualTo("987654321\n");
+        assertThatThrownBy(() -> runs.read(match,users.get(1),job)).isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(() -> runs.read(UUID.randomUUID(),author,job)).isInstanceOf(LobbyFailure.class);
+        assertThat(db.queryForObject("SELECT source_enc IS NULL AND stdin_enc IS NULL FROM code_run",Boolean.class)).isTrue();
+        assertThat(views.read(match).revision()).isEqualTo(frame.revision());
+        assertThat(views.read(match).players()).isEqualTo(frame.players());
+        assertThat(db.queryForObject("SELECT count(*) FROM submission",Integer.class)).isZero();
+        assertThat(rounds.submit(match,author,request("c","AC")).ordinal()).isEqualTo(1);
+        db.update("UPDATE code_run SET expires_at=now()-interval '1 second'");
+        assertThatThrownBy(() -> runs.read(match,author,job)).isInstanceOf(LobbyFailure.class);
+    }
+
+    @Test
+    void customRunsUseOneCaseAndScoredJobsHavePriority() {
+        var users = guests(2);
+        UUID match = live(users);
+        var kind = views.read(match).problem().inputKind();
+        String values = kind.text() ? "abc" : "1 2 3";
+        var scratch = new CodeRuns.Request(Judge.Language.cpp20,"bad",
+                new CodeRuns.Custom(values, kind.parameter() ? 2 : null));
+        var user = users.getFirst();
+        var id = runs.start(match,user,scratch).id();
+        rounds.submit(match,users.get(1),request("c","WA"));
+        jobs.publish();
+        assertThat(workerApi.take(true).id()).isNotEqualTo(id);
+        var task = workerApi.take(true);
+        assertThat(task.input()).isEqualTo("1\n3"+(kind.parameter() ? " 2" : "")+"\n"+values+"\n");
+        var ce = new Judge.Result(Judge.Signal.CE,new byte[0],"line 1 error",0,0);
+        assertThat(workerApi.report(true,new Judge.Report(id,task.lease(),task.entry(),"",ce))).isTrue();
+        assertThat(runs.read(match,user,id)).isEqualTo(new CodeRuns.Feedback("CE","line 1 error",false));
+        runs.start(match,user,scratch);
+        rounds.leave(user,match);
+        assertThat(workerApi.take(true)).isNull();
+        assertThatThrownBy(() -> runs.start(match,user,scratch)).isInstanceOf(LobbyFailure.class);
+    }
+
+    @Test
+    void customInputFollowsEachStarterSignature() {
+        assertThat(CodeRuns.stdin(ProblemBank.Input.ARRAY_K,new CodeRuns.Custom("[4, -5, 9]",2)))
+                .isEqualTo("1\n3 2\n4 -5 9\n");
+        assertThat(CodeRuns.stdin(ProblemBank.Input.ARRAY,new CodeRuns.Custom("1\n 3",null)))
+                .isEqualTo("1\n2\n1 3\n");
+        assertThat(CodeRuns.stdin(ProblemBank.Input.STRING_K,new CodeRuns.Custom("anna",1)))
+                .isEqualTo("1\n4 1\nanna\n");
+        assertThat(CodeRuns.stdin(ProblemBank.Input.STRING,new CodeRuns.Custom("abc",null)))
+                .isEqualTo("1\n3\nabc\n");
+        for (String bad : List.of("[]","1,,3","2147483648","1 ".repeat(6001)))
+            assertThatThrownBy(() -> CodeRuns.stdin(ProblemBank.Input.ARRAY,new CodeRuns.Custom(bad,null)))
+                    .isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(() -> CodeRuns.stdin(ProblemBank.Input.ARRAY_K,new CodeRuns.Custom("1",null)))
+                .isInstanceOf(LobbyFailure.class);
+        assertThatThrownBy(() -> CodeRuns.stdin(ProblemBank.Input.STRING,new CodeRuns.Custom("a\nb",null)))
+                .isInstanceOf(LobbyFailure.class);
+    }
+
     @Autowired RoomViews views;
 
     @BeforeEach
     void resetIsolatedContainers() {
-        db.execute("TRUNCATE race_invite, race_member, race_room, replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
+        db.execute("TRUNCATE code_run, race_invite, race_member, race_room, replay_chunk, judge_outbox, submission, mock_submission, invite, seat, arena_match, guest");
         try (var connection = redis.getConnectionFactory().getConnection()) {
             connection.serverCommands().flushDb();
         }
